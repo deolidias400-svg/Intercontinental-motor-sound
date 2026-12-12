@@ -4,15 +4,21 @@ import {
   Bot,
   Disc3,
   Download,
+  ExternalLink,
   FileJson,
   Flame,
   Gauge,
   Heart,
+  Info,
+  LayoutGrid,
   ListMusic,
+  Loader2,
   Mic,
   Monitor,
+  Palette,
   Play,
   Radio,
+  Search,
   SkipBack,
   SkipForward,
   Sliders,
@@ -23,7 +29,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CockpitTheme, EQProfile, RadioStation, TelemetryData } from '../types';
+import {
+  CockpitTheme,
+  EQProfile,
+  PlayerLayoutMode,
+  RadioStation,
+  TelemetryData,
+} from '../types';
 import { Track, UserPreferences } from '../types/smartAudio';
 import { audioEngine } from '../utils/audioEngine';
 import { AudioVisualizer } from './AudioVisualizer';
@@ -31,12 +43,14 @@ import { NowPlayingCard } from './NowPlayingCard';
 import { CockpitControls } from './CockpitControls';
 import { TelemetryGauges } from './TelemetryGauges';
 import { TrackCatalogPanel } from './TrackCatalogPanel';
-import { DriveProfiles } from './DriveProfiles';
+import { CORE_EQ_IDS, DRIVE_PROFILES, DriveProfiles } from './DriveProfiles';
 import { VoiceControlModule } from './VoiceControlModule';
 import { MusicChatbotRobot } from './MusicChatbotRobot';
 import { GreenLcdTripComputer } from './GreenLcdTripComputer';
 import { AndroidElectronicMarquee } from './AndroidElectronicMarquee';
 import { CockpitFooter } from './CockpitFooter';
+import { V8IgnitionCanvas } from './V8IgnitionCanvas';
+import { V8EngineLogo } from './V8EngineLogo';
 
 export type SolarTabId =
   | 'spectrum'
@@ -115,15 +129,83 @@ export const SOLAR_NODES: SolarFunctionNode[] = [
   },
 ];
 
-const THEME_OPTIONS: { id: CockpitTheme; label: string }[] = [
-  { id: 'default', label: 'COBALT BLUE' },
-  { id: 'gold-luxury', label: 'GOLD SOLAR' },
-  { id: 'volcano', label: 'VOLCANO RED' },
-  { id: 'green-racing', label: 'GREEN RACING' },
-  { id: 'purple-neon', label: 'PURPLE NEON' },
-  { id: 'synthwave-sunset', label: 'SYNTH SUNSET' },
-  { id: 'chrome', label: 'CYAN MATRIX' },
-  { id: 'dark', label: 'DARK CARBON' },
+const THEME_OPTIONS: {
+  id: CockpitTheme;
+  label: string;
+  shortLabel: string;
+  swatch: string;
+  layoutHint: string;
+}[] = [
+  {
+    id: 'default',
+    label: 'COBALT BLUE',
+    shortLabel: 'COBALT',
+    swatch: 'linear-gradient(135deg, #00f0ff, #004b99)',
+    layoutHint: 'Clássico',
+  },
+  {
+    id: 'gold-luxury',
+    label: 'GOLD IMPERIAL',
+    shortLabel: 'GOLD',
+    swatch: 'linear-gradient(135deg, #fde047, #b45309)',
+    layoutHint: 'Split',
+  },
+  {
+    id: 'volcano',
+    label: 'VOLCANO RED',
+    shortLabel: 'VOLCANO',
+    swatch: 'linear-gradient(135deg, #ff4d3b, #991b1b)',
+    layoutHint: 'Rack',
+  },
+  {
+    id: 'green-racing',
+    label: 'MATRIX GT',
+    shortLabel: 'MATRIX',
+    swatch: 'linear-gradient(135deg, #10b981, #065f46)',
+    layoutHint: 'Split',
+  },
+  {
+    id: 'purple-neon',
+    label: 'NEON CLUB',
+    shortLabel: 'NEON',
+    swatch: 'linear-gradient(135deg, #e879f9, #6b21a8)',
+    layoutHint: 'Palco',
+  },
+  {
+    id: 'cyberpunk',
+    label: 'CYBER YELLOW',
+    shortLabel: 'CYBER',
+    swatch: 'linear-gradient(135deg, #facc15, #22d3ee)',
+    layoutHint: 'Palco',
+  },
+  {
+    id: 'synthwave-sunset',
+    label: 'SYNTH SUNSET',
+    shortLabel: 'SUNSET',
+    swatch: 'linear-gradient(135deg, #fb7185, #fb923c)',
+    layoutHint: 'Clássico',
+  },
+  {
+    id: 'chrome',
+    label: 'TITANIUM CHROME',
+    shortLabel: 'TITANIUM',
+    swatch: 'linear-gradient(135deg, #e2e8f0, #38bdf8)',
+    layoutHint: 'Clássico',
+  },
+  {
+    id: 'dark',
+    label: 'DARK CARBON',
+    shortLabel: 'CARBON',
+    swatch: 'linear-gradient(135deg, #cbd5e1, #1e293b)',
+    layoutHint: 'Rack',
+  },
+];
+
+const LAYOUT_OPTIONS: { id: PlayerLayoutMode; label: string }[] = [
+  { id: 'cockpit', label: 'CLÁSSICO' },
+  { id: 'split', label: 'SPLIT 2-COL' },
+  { id: 'stage-top', label: 'PALCO TOPO' },
+  { id: 'rack', label: 'RACK PRO' },
 ];
 
 interface Props {
@@ -131,6 +213,8 @@ interface Props {
   onSelectTab: (tab: SolarTabId) => void;
   currentTheme: CockpitTheme;
   onSelectTheme: (theme: CockpitTheme) => void;
+  layoutMode: PlayerLayoutMode;
+  onSelectLayout: (mode: PlayerLayoutMode) => void;
   themeHue: number;
   onSelectHue: (hue: number) => void;
   isPlaying: boolean;
@@ -161,93 +245,21 @@ interface Props {
   onOpenTranscriber: () => void;
   onOpenExport: () => void;
   onOpenDownloadApp: () => void;
+  isSearchingTrackInfo?: boolean;
+  trackSearchError?: string | null;
+  onLookupTrackInfo?: () => void;
+  ignitionEvent: { id: number; origin?: { x: number; y: number } };
+  onPlayWithOrigin?: (origin?: { x: number; y: number }) => void;
+  onTogglePlayWithOrigin?: (origin?: { x: number; y: number }) => void;
 }
-
-const CORONA_BANDS = 96;
-
-const SolarCoronaSpectrum: React.FC<{
-  isPlaying: boolean;
-  isNitro: boolean;
-  bpm: number;
-  volume: number;
-}> = ({ isPlaying, isNitro, bpm, volume }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bandsRef = useRef<Float32Array>(new Float32Array(CORONA_BANDS));
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const size = 1040;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
-
-    let animId: number;
-    const renderCorona = (now: number) => {
-      animId = requestAnimationFrame(renderCorona);
-      if (canvas.offsetParent === null) return;
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size, size);
-
-      const cx = size / 2;
-      const cy = size / 2;
-      const baseR = 452;
-      const bands = bandsRef.current;
-
-      audioEngine.getSpectrumBands(bands, CORONA_BANDS, isPlaying, bpm, isNitro, volume);
-
-      const rot = isPlaying ? now * 0.0002 : 0;
-
-      for (let i = 0; i < CORONA_BANDS; i++) {
-        const angle = (i / CORONA_BANDS) * Math.PI * 2 - Math.PI / 2 + rot;
-        const level = bands[i];
-        const rayLen = isPlaying
-          ? 8 + level * 54
-          : 5 + Math.sin(now * 0.002 + i * 0.35) * 3;
-
-        const x1 = cx + Math.cos(angle) * baseR;
-        const y1 = cy + Math.sin(angle) * baseR;
-        const x2 = cx + Math.cos(angle) * (baseR + rayLen);
-        const y2 = cy + Math.sin(angle) * (baseR + rayLen);
-
-        if (isNitro) {
-          ctx.strokeStyle =
-            level > 0.72 ? '#fef08a' : level > 0.4 ? '#fb923c' : '#ef4444';
-        } else {
-          ctx.strokeStyle =
-            level > 0.72 ? '#fef08a' : level > 0.4 ? '#fbbf24' : '#38bdf8';
-        }
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-      }
-    };
-
-    animId = requestAnimationFrame(renderCorona);
-    return () => cancelAnimationFrame(animId);
-  }, [isPlaying, isNitro, bpm, volume]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="hidden md:block absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[830px] h-[830px] lg:w-[980px] lg:h-[980px] xl:w-[1030px] xl:h-[1030px] pointer-events-none z-0"
-    />
-  );
-};
 
 export const MetallicSunPlayer: React.FC<Props> = ({
   activeTab,
   onSelectTab,
   currentTheme,
   onSelectTheme,
+  layoutMode,
+  onSelectLayout,
   themeHue,
   onSelectHue,
   isPlaying,
@@ -278,10 +290,18 @@ export const MetallicSunPlayer: React.FC<Props> = ({
   onOpenTranscriber,
   onOpenExport,
   onOpenDownloadApp,
+  isSearchingTrackInfo = false,
+  trackSearchError = null,
+  onLookupTrackInfo,
+  ignitionEvent,
+  onPlayWithOrigin,
+  onTogglePlayWithOrigin,
 }) => {
   const [clock, setClock] = useState('');
+  const [showListenerCard, setShowListenerCard] = useState(false);
   const lastVolRef = useRef(80);
   const chamberRef = useRef<HTMLDivElement | null>(null);
+  const playerCasingRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const update = () => {
@@ -304,93 +324,685 @@ export const MetallicSunPlayer: React.FC<Props> = ({
 
   const activeNode = SOLAR_NODES.find((n) => n.id === activeTab) || SOLAR_NODES[0];
   const isLiked = userPreferences.likedTrackIds.includes(currentTrack.id);
+  const coreEqProfiles = CORE_EQ_IDS.map((id) =>
+    DRIVE_PROFILES.find((p) => p.id === id)
+  ).filter((p): p is (typeof DRIVE_PROFILES)[number] => Boolean(p));
 
-  return (
-    <div className="relative w-full overflow-hidden flex items-center justify-center py-2 sm:py-6 lg:py-12">
-      {/* Outer Tilted Brushed Titanium Solar Ring on Desktop */}
-      <div
-        aria-hidden="true"
-        className="hidden md:block absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[920px] lg:w-[1090px] xl:w-[1150px] h-[250px] lg:h-[290px] rounded-[100%] border-[3px] pointer-events-none z-0 transition-all duration-700"
-        style={{
-          transform: 'translate(-50%, -50%) rotate(-12deg)',
-          borderColor: isNitro
-            ? 'rgba(251, 146, 60, 0.42)'
-            : 'rgba(251, 191, 36, 0.34)',
-          boxShadow: isNitro
-            ? '0 0 36px rgba(239, 68, 68, 0.35), inset 0 0 24px rgba(251, 191, 36, 0.2)'
-            : '0 0 30px rgba(245, 158, 11, 0.22), inset 0 0 20px rgba(0, 240, 255, 0.14)',
-        }}
-      />
+  const casingRadiusClass =
+    layoutMode === 'rack'
+      ? '!rounded-lg'
+      : currentTheme === 'gold-luxury'
+      ? '!rounded-3xl'
+      : '!rounded-2xl';
 
-      {/* 60fps 360-degree Solar Corona Spectrum Rays */}
-      <SolarCoronaSpectrum
-        isPlaying={isPlaying}
-        isNitro={isNitro}
-        bpm={currentTrack.bpm || 128}
-        volume={volume}
-      />
+  const transportDeckBlock = (
+    <div
+      className={`p-3 sm:p-4 theme-deck-surface flex flex-col gap-2.5 ${
+        layoutMode === 'split'
+          ? 'border-b lg:border-b-0 lg:border-r lg:col-span-5'
+          : layoutMode === 'stage-top'
+          ? 'border-t'
+          : layoutMode === 'rack'
+          ? 'border rounded-lg'
+          : 'border-b'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Track identity: Música, Artista & Álbum */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div
+            className={`w-10 h-10 rounded-full border-2 border-amber-300/80 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.45)] ${
+              isPlaying ? 'animate-spin' : ''
+            }`}
+            style={{
+              background:
+                'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
+              animationDuration: '4s',
+            }}
+          >
+            <Disc3 className="w-5 h-5 text-slate-950" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-xs sm:text-sm font-display font-black text-white truncate">
+              {customAudioName || currentTrack.title}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono-tech">
+              <span className="text-cyan-300 font-bold truncate max-w-[220px] sm:max-w-none">
+                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+              </span>
+              <span className="text-sky-500/70 hidden sm:inline">•</span>
+              <span className="text-emerald-300 font-bold truncate max-w-[240px] sm:max-w-none">
+                ÁLBUM: <strong className="text-emerald-100">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
+                {currentTrack.year ? ` (${currentTrack.year})` : ''}
+              </span>
+              <span className="text-sky-500/70 hidden md:inline">•</span>
+              <span className="text-amber-300/90 hidden md:inline">{currentTrack.bpm} BPM</span>
+            </div>
+          </div>
+        </div>
 
-      {/* THE GIANT METALLIC SUN / PLANET SPHERE */}
-      <main
-        aria-label="Sol Metálico Gigante Motor Sound"
-        className={`relative z-10 w-full max-w-[940px] md:w-[750px] md:h-[750px] lg:w-[880px] lg:h-[880px] xl:w-[920px] xl:h-[920px] rounded-[36px] md:rounded-full border-[3px] flex flex-col items-center justify-between p-3 sm:p-5 md:p-8 overflow-hidden transition-all duration-700 ${
-          isNitro
-            ? 'metallic-sun-sphere-nitro border-amber-300/80'
-            : 'metallic-sun-sphere border-amber-200/60'
-        }`}
-      >
-        {/* Brushed Metallic Specular Texture Overlay */}
-        <div className="absolute inset-0 metallic-brushed-bands pointer-events-none md:rounded-full" />
+        {/* Core Transport & Nitro */}
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playTouchSound('click');
+              onPrevTrack();
+            }}
+            aria-label="Faixa anterior"
+            className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
 
-        {/* Subtle Inner Solar Horizon Halo */}
-        <div
-          className="absolute inset-2 md:rounded-full border pointer-events-none transition-colors duration-700"
-          style={{
-            borderColor: isNitro
-              ? 'rgba(251, 146, 60, 0.32)'
-              : 'rgba(253, 224, 71, 0.24)',
-          }}
-        />
+          <button
+            type="button"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const origin = {
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+              };
+              if (onTogglePlayWithOrigin) {
+                onTogglePlayWithOrigin(origin);
+              } else {
+                onTogglePlay();
+              }
+            }}
+            aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
+            className={`px-3 h-9 rounded-full border-2 font-mono-tech font-black text-[10px] uppercase flex items-center gap-1.5 cursor-pointer transition-all ${
+              isPlaying
+                ? 'bg-gradient-to-r from-red-600 to-rose-700 border-rose-200 text-white shadow-[0_0_16px_rgba(239,68,68,0.8)]'
+                : isConnecting
+                ? 'bg-amber-400 border-white text-black animate-pulse'
+                : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 border-white text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.7)]'
+            }`}
+          >
+            {isConnecting ? (
+              <Zap className="w-3.5 h-3.5 fill-current" />
+            ) : isPlaying ? (
+              <Square className="w-3 h-3 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>{isPlaying ? 'STOP' : 'IGNIÇÃO'}</span>
+          </button>
 
-        {/* TOP CURVED SOLAR CROWN (INSIDE THE TOP ARC OF THE SUN) */}
-        <header className="relative z-20 w-full md:w-[62%] flex flex-col items-center text-center gap-1.5 shrink-0 pt-0.5 md:pt-2">
-          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[9px] font-mono-tech font-black uppercase tracking-widest">
-            <span className="px-2 py-0.5 rounded bg-slate-950/80 border border-amber-300/50 text-amber-200 flex items-center gap-1">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  isPlaying
-                    ? isNitro
-                      ? 'bg-red-500 animate-ping'
-                      : 'bg-amber-300 animate-pulse'
-                    : 'bg-sky-400'
-                }`}
-              />
-              {isPlaying ? (isNitro ? 'SUPERNOVA NITRO 🔥' : 'SOL METÁLICO ATIVO') : 'SOL METÁLICO V8'}
-            </span>
-            <span className="px-2 py-0.5 rounded bg-slate-950/75 border border-cyan-400/40 text-cyan-200 hidden sm:inline">
-              {clock || '00:00:00'} • {currentStation.name}
-            </span>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playTouchSound('click');
+              onNextTrack();
+            }}
+            aria-label="Próxima faixa"
+            className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playTouchSound('heavy');
+              if (!isNitro) audioEngine.playNitroBlast();
+              onToggleNitro();
+            }}
+            aria-pressed={isNitro}
+            className={`px-2.5 h-9 rounded-full border font-mono-tech font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer transition-all ${
+              isNitro
+                ? 'bg-gradient-to-r from-red-600 to-amber-500 border-amber-200 text-white shadow-[0_0_16px_#ff3b00] animate-pulse'
+                : 'bg-slate-900 border-amber-400/50 text-amber-300 hover:border-amber-300'
+            }`}
+            title="Ativar / desativar Nitro Overdrive"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{isNitro ? 'NITRO ON' : 'NITRO'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onLikeTrack(currentTrack.id)}
+            aria-label="Curtir faixa"
+            className={`w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-all ${
+              isLiked
+                ? 'bg-rose-600 border-rose-200 text-white shadow-[0_0_12px_#ff0055]'
+                : 'bg-slate-900 border-slate-600 text-rose-300 hover:border-rose-400'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playTouchSound('toggle');
+              setShowListenerCard((prev) => !prev);
+            }}
+            aria-expanded={showListenerCard}
+            className={`h-9 px-2.5 rounded-full border font-mono-tech font-black text-[9px] uppercase flex items-center gap-1 cursor-pointer transition-all ${
+              showListenerCard
+                ? 'bg-cyan-500/25 border-cyan-300 text-cyan-100 shadow-[0_0_12px_rgba(0,240,255,0.4)]'
+                : 'bg-slate-900 border-cyan-500/50 text-cyan-300 hover:border-cyan-300 hover:text-white'
+            }`}
+            title="Ver informações de Artista e Álbum para os ouvintes"
+          >
+            {isSearchingTrackInfo ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+            ) : (
+              <Info className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">OUVINTES</span>
+          </button>
+        </div>
+      </div>
+
+      {/* LISTENER INFO STRIP (ARTIST, ALBUM & GOOGLE SEARCH GROUNDING) */}
+      {showListenerCard && (
+        <div className="rounded-xl bg-[#000b1d]/95 border border-cyan-500/50 p-3 text-xs font-mono-tech space-y-2 shadow-[inset_0_0_16px_rgba(0,240,255,0.12)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#003b7a] pb-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+              <span className="text-cyan-300 font-bold">
+                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+              </span>
+              <span className="text-emerald-300 font-bold">
+                ÁLBUM: <strong className="text-white">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
+                {currentTrack.year ? ` (${currentTrack.year})` : ''}
+              </span>
+            </div>
+            {onLookupTrackInfo && (
+              <button
+                type="button"
+                disabled={isSearchingTrackInfo}
+                onClick={() => {
+                  audioEngine.playTouchSound('click');
+                  onLookupTrackInfo();
+                }}
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-cyan-950 hover:bg-cyan-900 border border-cyan-400/70 text-cyan-200 text-[9px] font-black uppercase flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isSearchingTrackInfo ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Search className="w-3 h-3" />
+                )}
+                {isSearchingTrackInfo ? 'BUSCANDO...' : 'BUSCAR NO GOOGLE'}
+              </button>
+            )}
           </div>
 
-          <h1 className="text-base sm:text-xl md:text-2xl font-display font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-amber-100 via-yellow-300 to-cyan-200 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
-            INTERCONTINENTAL • SOL METÁLICO
-          </h1>
+          {trackSearchError && (
+            <div className="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-500/40 rounded-lg px-2.5 py-1.5">
+              {trackSearchError}
+            </div>
+          )}
 
-          {/* Compact Utility Buttons inside the Solar Crown */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
+          {(currentTrack.listenerInfo || currentTrack.trivia) && (
+            <p className="font-sans text-xs text-sky-100 leading-relaxed">
+              {currentTrack.listenerInfo || currentTrack.trivia}
+            </p>
+          )}
+
+          {currentTrack.groundingSources && currentTrack.groundingSources.length > 0 && (
+            <div className="pt-1.5 border-t border-[#003366] flex flex-wrap items-center gap-2">
+              <span className="text-[9px] text-amber-300 font-bold uppercase">
+                Fontes Google Search:
+              </span>
+              {currentTrack.groundingSources.slice(0, 4).map((src) => (
+                <a
+                  key={src.uri}
+                  href={src.uri}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#00183b] hover:bg-[#002860] border border-cyan-500/40 text-[9px] text-cyan-200 hover:text-white transition-colors max-w-[220px] truncate"
+                >
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">{src.title}</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Compact Volume Strip */}
+      <div className="flex items-center gap-2 text-[10px] font-mono-tech">
+        <button
+          type="button"
+          onClick={handleMuteToggle}
+          aria-label={volume === 0 ? 'Restaurar volume' : 'Mutar áudio'}
+          className="text-amber-300 hover:text-white cursor-pointer shrink-0"
+        >
+          {volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={volume}
+          onChange={(e) => onVolumeChange(Number(e.target.value))}
+          aria-label="Controle de volume"
+          className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+        />
+        <span className="text-amber-200 font-black w-9 text-right shrink-0">
+          {volume}%
+        </span>
+      </div>
+
+      {/* EQUALIZADOR ACÚSTICO DSP DIRETO NO PLAYER (NORMAL | BASS | STADIUM | SOFT | VOICE) */}
+      <div
+        role="group"
+        aria-label="Modos de equalização de som"
+        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-black/35 border border-white/10"
+      >
+        <div className="flex items-center gap-1.5 text-[9px] font-mono-tech font-black uppercase text-amber-300">
+          <Sliders className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+          <span>SOM DSP:</span>
+          <span className="text-white hidden sm:inline">{currentProfile.name}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {coreEqProfiles.map((eq) => {
+            const active = currentProfile.id === eq.id;
+            return (
+              <button
+                key={eq.id}
+                type="button"
+                aria-pressed={active}
+                title={eq.acousticDesc}
+                onClick={() => {
+                  audioEngine.playTouchSound('switch');
+                  onSelectProfile(eq);
+                }}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase cursor-pointer transition-all ${
+                  active
+                    ? `${eq.activeColor} scale-[1.04]`
+                    : `bg-slate-950/75 ${eq.baseText} ${eq.baseBorder} hover:text-white hover:border-white/50`
+                }`}
+              >
+                {eq.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playTouchSound('toggle');
+              onOpenAiEqualizer();
+            }}
+            title="Abrir afinador de Equalizador IA"
+            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-purple-400/70 bg-gradient-to-r from-purple-700/80 to-cyan-700/80 hover:from-purple-600 hover:to-cyan-600 text-white text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer transition-all"
+          >
+            <Sparkles className="w-3 h-3 text-amber-300" />
+            <span>IA EQ</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2. FUNCTION SELECTOR TABS */}
+      <div
+        role="tablist"
+        aria-label="Funções do player"
+        className={`flex items-center gap-1.5 pt-0.5 ${
+          layoutMode === 'split'
+            ? 'overflow-x-auto lg:overflow-x-visible lg:flex-wrap scrollbar-none'
+            : 'overflow-x-auto scrollbar-none'
+        }`}
+      >
+        {SOLAR_NODES.map((node) => {
+          const Icon = node.icon;
+          const active = activeTab === node.id;
+          return (
+            <button
+              key={node.id}
+              role="tab"
+              aria-selected={active}
+              type="button"
+              onClick={() => {
+                audioEngine.playTouchSound('switch');
+                onSelectTab(node.id);
+                if (chamberRef.current) chamberRef.current.scrollTop = 0;
+              }}
+              className={`shrink-0 min-h-[38px] px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 cursor-pointer transition-all ${
+                active
+                  ? 'bg-white/15 border-cyan-300 text-white shadow-[0_0_14px_rgba(0,240,255,0.28)] scale-[1.02]'
+                  : 'bg-black/35 border-white/15 text-sky-200 hover:border-cyan-400/70 hover:text-white'
+              }`}
+            >
+              <span
+                className="w-5 h-5 rounded-full border border-white/60 flex items-center justify-center shrink-0"
+                style={{
+                  background: node.orbGradient,
+                  boxShadow: active ? `0 0 10px ${node.accentHex}` : undefined,
+                }}
+              >
+                <Icon className="w-3 h-3 text-white" />
+              </span>
+              <span className="text-[9px] sm:text-[10px] font-mono-tech font-black uppercase tracking-wider whitespace-nowrap">
+                {node.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const moduleViewportBlock = (
+    <div
+      ref={chamberRef}
+      className={`p-3 sm:p-4 lg:p-5 space-y-3 theme-viewport-surface ${
+        layoutMode === 'split' ? 'lg:col-span-7' : layoutMode === 'rack' ? 'rounded-lg border border-white/10' : ''
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/45 border border-white/15 text-[9px] font-mono-tech uppercase">
+        <span className="font-black flex items-center gap-1.5" style={{ color: activeNode.accentHex }}>
+          <span
+            className="w-2 h-2 rounded-full animate-pulse"
+            style={{ backgroundColor: activeNode.accentHex }}
+          />
+          MÓDULO ATIVO: {activeNode.label}
+        </span>
+        <span className="text-sky-200/80">
+          {activeNode.subtitle} • EQ: <strong className="text-amber-300">{currentProfile.label}</strong>
+        </span>
+      </div>
+
+      <AnimatePresence mode="wait">
+        {activeTab === 'spectrum' && (
+          <motion.div
+            key="tab-spectrum"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-3"
+          >
+            <AudioVisualizer
+              isPlaying={isPlaying}
+              isNitro={isNitro}
+              themeHue={themeHue}
+              bpm={currentTrack.bpm || 128}
+              volume={volume}
+              ignitionPulse={ignitionEvent.id}
+            />
+            <div className="grid grid-cols-3 gap-2 text-center font-mono-tech">
+              <div className="p-2 rounded-xl bg-slate-950/80 border border-cyan-500/35">
+                <div className="text-[8px] text-cyan-300">GRAVES (BASS)</div>
+                <div className="text-sm font-black text-white">{telemetry.bass}%</div>
+              </div>
+              <div className="p-2 rounded-xl bg-slate-950/80 border border-amber-500/35">
+                <div className="text-[8px] text-amber-300">MÉDIOS (MID)</div>
+                <div className="text-sm font-black text-white">{telemetry.mid}%</div>
+              </div>
+              <div className="p-2 rounded-xl bg-slate-950/80 border border-rose-500/35">
+                <div className="text-[8px] text-rose-300">AGUDOS (HIGH)</div>
+                <div className="text-sm font-black text-white">{telemetry.high}%</div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {activeTab === 'controls' && (
+          <motion.div
+            key="tab-controls"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-3"
+          >
+            <NowPlayingCard
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              isNitro={isNitro}
+              isLiked={isLiked}
+              onToggleLike={() => onLikeTrack(currentTrack.id)}
+              onTogglePlay={onTogglePlay}
+              onOpenExport={onOpenExport}
+              customAudioName={customAudioName}
+              isSearchingTrackInfo={isSearchingTrackInfo}
+              trackSearchError={trackSearchError}
+              onLookupTrackInfo={onLookupTrackInfo}
+              onAskCopilotAboutTrack={(track) => {
+                onExecuteVoiceAction('PLAY_SEARCH', {
+                  query: `${track.title} ${track.artist}`,
+                });
+              }}
+            />
+            <CockpitControls
+              isPlaying={isPlaying}
+              onPlay={(origin) => (onPlayWithOrigin ? onPlayWithOrigin(origin) : onPlay())}
+              onStop={onStop}
+              onNextTrack={onNextTrack}
+              onPrevTrack={onPrevTrack}
+              volume={volume}
+              onVolumeChange={onVolumeChange}
+              isNitro={isNitro}
+              onToggleNitro={onToggleNitro}
+              currentStation={currentStation}
+              onSelectStation={onSelectStation}
+              onCustomAudioFile={onCustomAudioFile}
+              currentTrack={currentTrack}
+              isLiked={isLiked}
+              onToggleLike={() => onLikeTrack(currentTrack.id)}
+              onOpenDownloadApp={onOpenDownloadApp}
+              isConnecting={isConnecting}
+            />
+          </motion.div>
+        )}
+
+        {activeTab === 'telemetry' && (
+          <motion.div
+            key="tab-telemetry"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+          >
+            <TelemetryGauges telemetry={telemetry} isPlaying={isPlaying} />
+          </motion.div>
+        )}
+
+        {activeTab === 'catalog' && (
+          <motion.div
+            key="tab-catalog"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+          >
+            <TrackCatalogPanel
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              likedTrackIds={userPreferences.likedTrackIds}
+              onPlayTrack={(track) => onPlay(track)}
+              onToggleLike={onLikeTrack}
+            />
+          </motion.div>
+        )}
+
+        {activeTab === 'profiles' && (
+          <motion.div
+            key="tab-profiles"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+          >
+            <DriveProfiles
+              currentProfile={currentProfile}
+              onSelectProfile={onSelectProfile}
+              onOpenAiEqualizer={onOpenAiEqualizer}
+            />
+          </motion.div>
+        )}
+
+        {activeTab === 'copilot' && (
+          <motion.div
+            key="tab-copilot"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-3"
+          >
+            <VoiceControlModule
+              isPlaying={isPlaying}
+              volume={volume}
+              isNitro={isNitro}
+              currentTrackTitle={`${currentTrack.title} - ${currentTrack.artist}`}
+              onExecuteAction={onExecuteVoiceAction}
+              onOpenTranscriber={onOpenTranscriber}
+            />
+            <MusicChatbotRobot
+              telemetry={telemetry}
+              isPlaying={isPlaying}
+              isNitro={isNitro}
+              onExecuteAction={onExecuteVoiceAction}
+              currentTrack={currentTrack}
+            />
+          </motion.div>
+        )}
+
+        {activeTab === 'cockpit' && (
+          <motion.div
+            key="tab-cockpit"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="space-y-3"
+          >
+            <div className="blue-lcd-screen p-3">
+              <div className="text-[9px] font-mono-tech font-black text-cyan-300 uppercase mb-2">
+                PALETA DO COCKPIT & LAYOUT DO PLAYER
+              </div>
+              <div className="flex flex-wrap gap-1.5 mb-2.5">
+                {THEME_OPTIONS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playTouchSound('switch');
+                      onSelectTheme(t.id);
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1.5 rounded text-[9px] font-mono-tech font-bold uppercase border cursor-pointer transition-all flex items-center gap-1.5 ${
+                      currentTheme === t.id
+                        ? 'bg-amber-400 text-black border-white shadow-[0_0_10px_#fbbf24]'
+                        : 'bg-slate-900 text-sky-200 border-slate-600 hover:border-cyan-400'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/70 shrink-0"
+                      style={{ background: t.swatch }}
+                    />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
+                {LAYOUT_OPTIONS.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playTouchSound('switch');
+                      onSelectLayout(l.id);
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded text-[9px] font-mono-tech font-black uppercase border cursor-pointer transition-all ${
+                      layoutMode === l.id
+                        ? 'bg-cyan-400 text-black border-white'
+                        : 'bg-slate-950 text-sky-200 border-slate-700 hover:border-cyan-400'
+                    }`}
+                  >
+                    LAYOUT {l.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <GreenLcdTripComputer
+              currentTheme={currentTheme}
+              isPlaying={isPlaying}
+              isNitro={isNitro}
+              volume={volume}
+              currentProfile={currentProfile}
+              currentTrack={currentTrack}
+              stationName={currentStation.name}
+              bitrate={currentTrack.bitrate || '320 KBPS'}
+            />
+
+            <AndroidElectronicMarquee isPlaying={isPlaying} isNitro={isNitro} />
+
+            <CockpitFooter currentHue={themeHue} onSelectHue={onSelectHue} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+  return (
+    <main
+      ref={playerCasingRef}
+      aria-label="Player Intercontinental Motor Sound"
+      className={`blue-lcd-casing ${casingRadiusClass} w-full max-w-[1160px] mx-auto flex flex-col overflow-hidden relative transition-all duration-500 ${
+        isNitro
+          ? 'border-red-500/80 shadow-[0_20px_60px_rgba(0,0,0,0.95),0_0_38px_rgba(239,68,68,0.45)]'
+          : 'shadow-[0_20px_60px_rgba(0,0,0,0.92),0_0_28px_rgba(0,240,255,0.2)]'
+      }`}
+    >
+      <V8IgnitionCanvas
+        ignitionEvent={ignitionEvent}
+        isNitro={isNitro}
+        containerRef={playerCasingRef}
+      />
+
+      {/* TOP THEME SIGNATURE ACCENT BAR */}
+      <div className="h-1.5 w-full theme-accent-bar shrink-0" />
+
+      {/* TOP PLAYER HEADER */}
+      <header className="px-3 sm:px-5 py-3 border-b theme-header-surface flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-col min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[9px] font-mono-tech font-black uppercase tracking-widest">
+              <span className="px-2 py-0.5 rounded bg-black/45 border border-cyan-400/50 text-cyan-200 flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isPlaying
+                      ? isNitro
+                        ? 'bg-red-500 animate-ping'
+                        : 'bg-emerald-400 animate-pulse'
+                      : 'bg-sky-400'
+                  }`}
+                />
+                {isPlaying ? (isNitro ? 'NITRO OVERDRIVE 🔥' : 'AO VIVO • HQ STEREO') : 'PLAYER V8 STANDBY'}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-black/35 border border-white/15 text-sky-200 hidden sm:inline">
+                {clock || '00:00:00'} • {currentStation.name}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 mt-1 min-w-0">
+              <V8EngineLogo isPlaying={isPlaying} isNitro={isNitro} />
+              <h1 className="text-base sm:text-xl md:text-2xl font-display font-black tracking-tight lcd-text-cyan truncate">
+                INTERCONTINENTAL • MOTOR SOUND V8
+              </h1>
+            </div>
+          </div>
+
+          {/* Utility Buttons */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 audioEngine.playTouchSound('toggle');
                 onToggleAndroidStage();
               }}
-              className={`px-2 py-1 rounded-lg border text-[8px] sm:text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer transition-all ${
+              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer transition-all ${
                 showAndroidStage
                   ? 'bg-cyan-500/25 border-cyan-300 text-cyan-100'
-                  : 'bg-slate-950/80 border-slate-500/50 text-slate-300'
+                  : 'bg-black/40 border-white/20 text-sky-300 hover:text-white'
               }`}
             >
-              <Sparkles className="w-3 h-3 text-cyan-300" />
+              <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
               PALCO
             </button>
             <button
@@ -399,9 +1011,9 @@ export const MetallicSunPlayer: React.FC<Props> = ({
                 audioEngine.playTouchSound('toggle');
                 onOpenTranscriber();
               }}
-              className="px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-400/60 text-rose-200 text-[8px] sm:text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-400/60 text-rose-200 text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
             >
-              <Mic className="w-3 h-3" /> VOZ IA
+              <Mic className="w-3.5 h-3.5" /> VOZ IA
             </button>
             <button
               type="button"
@@ -409,9 +1021,9 @@ export const MetallicSunPlayer: React.FC<Props> = ({
                 audioEngine.playTouchSound('click');
                 onOpenExport();
               }}
-              className="px-2 py-1 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-400/60 text-amber-200 text-[8px] sm:text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-400/60 text-amber-200 text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
             >
-              <FileJson className="w-3 h-3" /> .JSON
+              <FileJson className="w-3.5 h-3.5" /> .JSON
             </button>
             <button
               type="button"
@@ -419,440 +1031,133 @@ export const MetallicSunPlayer: React.FC<Props> = ({
                 audioEngine.playTouchSound('switch');
                 onOpenDownloadApp();
               }}
-              className="px-2 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-400/60 text-sky-200 text-[8px] sm:text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-400/60 text-sky-200 text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer"
             >
-              <Download className="w-3 h-3" /> APP
+              <Download className="w-3.5 h-3.5" /> APP
             </button>
-          </div>
-        </header>
-
-        {/* SAFE INSCRIBED SOLAR COMMAND CHAMBER (CONTAINS ALL FUNCTIONS INSIDE THE SPHERE) */}
-        <div className="relative z-20 w-full md:w-[76%] lg:w-[75%] md:h-[69%] flex-1 my-2 solar-inner-chamber rounded-2xl md:rounded-[34px] border border-amber-200/35 shadow-[inset_0_0_32px_rgba(0,0,0,0.85),0_10px_30px_rgba(0,0,0,0.7)] flex flex-col overflow-hidden">
-          {/* 1. SOLAR HEART CONTROL DECK (ALWAYS ACCESSIBLE INSIDE THE SUN) */}
-          <div className="p-2.5 sm:p-3 border-b border-amber-300/20 bg-slate-950/75 flex flex-col gap-2 shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Track identity */}
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  className={`w-9 h-9 rounded-full border-2 border-amber-300/80 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.45)] ${
-                    isPlaying ? 'animate-spin' : ''
-                  }`}
-                  style={{
-                    background:
-                      'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
-                    animationDuration: '4s',
-                  }}
-                >
-                  <Disc3 className="w-4 h-4 text-slate-950" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs sm:text-sm font-display font-black text-white truncate">
-                    {customAudioName || currentTrack.title}
-                  </div>
-                  <div className="text-[10px] font-mono-tech text-amber-200/90 truncate">
-                    {currentTrack.artist} • {currentTrack.bpm} BPM
-                  </div>
-                </div>
-              </div>
-
-              {/* Core Transport & Nitro */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playTouchSound('click');
-                    onPrevTrack();
-                  }}
-                  aria-label="Faixa anterior"
-                  className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
-                >
-                  <SkipBack className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onTogglePlay}
-                  aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
-                  className={`px-3 h-9 rounded-full border-2 font-mono-tech font-black text-[10px] uppercase flex items-center gap-1.5 cursor-pointer transition-all ${
-                    isPlaying
-                      ? 'bg-gradient-to-r from-red-600 to-rose-700 border-rose-200 text-white shadow-[0_0_16px_rgba(239,68,68,0.8)]'
-                      : isConnecting
-                      ? 'bg-amber-400 border-white text-black animate-pulse'
-                      : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 border-white text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.7)]'
-                  }`}
-                >
-                  {isConnecting ? (
-                    <Zap className="w-3.5 h-3.5 fill-current" />
-                  ) : isPlaying ? (
-                    <Square className="w-3 h-3 fill-current" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                  )}
-                  <span>{isPlaying ? 'STOP' : 'IGNIÇÃO'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playTouchSound('click');
-                    onNextTrack();
-                  }}
-                  aria-label="Próxima faixa"
-                  className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playTouchSound('heavy');
-                    if (!isNitro) audioEngine.playNitroBlast();
-                    onToggleNitro();
-                  }}
-                  aria-pressed={isNitro}
-                  className={`px-2.5 h-9 rounded-full border font-mono-tech font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer transition-all ${
-                    isNitro
-                      ? 'bg-gradient-to-r from-red-600 to-amber-500 border-amber-200 text-white shadow-[0_0_16px_#ff3b00] animate-pulse'
-                      : 'bg-slate-900 border-amber-400/50 text-amber-300 hover:border-amber-300'
-                  }`}
-                  title="Ativar / desativar Nitro Overdrive"
-                >
-                  <Flame className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{isNitro ? 'NITRO ON' : 'NITRO'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onLikeTrack(currentTrack.id)}
-                  aria-label="Curtir faixa"
-                  className={`w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-all ${
-                    isLiked
-                      ? 'bg-rose-600 border-rose-200 text-white shadow-[0_0_12px_#ff0055]'
-                      : 'bg-slate-900 border-slate-600 text-rose-300 hover:border-rose-400'
-                  }`}
-                >
-                  <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
-                </button>
-              </div>
-            </div>
-
-            {/* Compact Volume Strip */}
-            <div className="flex items-center gap-2 text-[10px] font-mono-tech">
-              <button
-                type="button"
-                onClick={handleMuteToggle}
-                aria-label={volume === 0 ? 'Restaurar volume' : 'Mutar áudio'}
-                className="text-amber-300 hover:text-white cursor-pointer shrink-0"
-              >
-                {volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={volume}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                aria-label="Controle de volume"
-                className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
-              />
-              <span className="text-amber-200 font-black w-9 text-right shrink-0">
-                {volume}%
-              </span>
-            </div>
-
-            {/* 2. INTERNAL SOLAR FUNCTION ORBS (ALL PLAYER FUNCTIONS INSIDE THE SUN) */}
-            <div
-              role="tablist"
-              aria-label="Funções internas do Sol Metálico"
-              className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pt-0.5"
-            >
-              {SOLAR_NODES.map((node) => {
-                const Icon = node.icon;
-                const active = activeTab === node.id;
-                return (
-                  <button
-                    key={node.id}
-                    role="tab"
-                    aria-selected={active}
-                    type="button"
-                    onClick={() => {
-                      audioEngine.playTouchSound('switch');
-                      onSelectTab(node.id);
-                      if (chamberRef.current) chamberRef.current.scrollTop = 0;
-                    }}
-                    className={`shrink-0 min-h-[38px] px-2.5 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-all ${
-                      active
-                        ? 'bg-slate-900 border-white text-white shadow-[0_0_16px_rgba(251,191,36,0.38)] scale-[1.02]'
-                        : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-amber-300/60 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className="w-5 h-5 rounded-full border border-white/60 flex items-center justify-center shrink-0"
-                      style={{
-                        background: node.orbGradient,
-                        boxShadow: active ? `0 0 10px ${node.accentHex}` : undefined,
-                      }}
-                    >
-                      <Icon className="w-3 h-3 text-white" />
-                    </span>
-                    <span className="text-[9px] font-mono-tech font-black uppercase tracking-wider whitespace-nowrap">
-                      {node.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3. INTERNAL SCROLLABLE SOLAR MODULE VIEWPORT */}
-          <div
-            ref={chamberRef}
-            className="flex-1 overflow-y-auto p-2.5 sm:p-3.5 space-y-3"
-          >
-            {/* Active Function Header Strip inside Sun */}
-            <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-slate-950/75 border border-slate-700/70 text-[9px] font-mono-tech uppercase">
-              <span className="font-black flex items-center gap-1.5" style={{ color: activeNode.accentHex }}>
-                <span
-                  className="w-2 h-2 rounded-full animate-pulse"
-                  style={{ backgroundColor: activeNode.accentHex }}
-                />
-                NÚCLEO ATIVO: {activeNode.label}
-              </span>
-              <span className="text-slate-300">{activeNode.subtitle}</span>
-            </div>
-
-            <AnimatePresence mode="wait">
-              {activeTab === 'spectrum' && (
-                <motion.div
-                  key="tab-spectrum"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  className="space-y-3"
-                >
-                  <AudioVisualizer
-                    isPlaying={isPlaying}
-                    isNitro={isNitro}
-                    themeHue={themeHue}
-                    bpm={currentTrack.bpm || 128}
-                    volume={volume}
-                  />
-                  {/* Quick Station + EQ preview inside Spectrum tab for effortless control */}
-                  <div className="grid grid-cols-3 gap-2 text-center font-mono-tech">
-                    <div className="p-2 rounded-xl bg-slate-950/80 border border-cyan-500/35">
-                      <div className="text-[8px] text-cyan-300">GRAVES (BASS)</div>
-                      <div className="text-sm font-black text-white">{telemetry.bass}%</div>
-                    </div>
-                    <div className="p-2 rounded-xl bg-slate-950/80 border border-amber-500/35">
-                      <div className="text-[8px] text-amber-300">MÉDIOS (MID)</div>
-                      <div className="text-sm font-black text-white">{telemetry.mid}%</div>
-                    </div>
-                    <div className="p-2 rounded-xl bg-slate-950/80 border border-rose-500/35">
-                      <div className="text-[8px] text-rose-300">AGUDOS (HIGH)</div>
-                      <div className="text-sm font-black text-white">{telemetry.high}%</div>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-
-              {activeTab === 'controls' && (
-                <motion.div
-                  key="tab-controls"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  className="space-y-3"
-                >
-                  <NowPlayingCard
-                    currentTrack={currentTrack}
-                    isPlaying={isPlaying}
-                    isNitro={isNitro}
-                    isLiked={isLiked}
-                    onToggleLike={() => onLikeTrack(currentTrack.id)}
-                    onTogglePlay={onTogglePlay}
-                    onOpenExport={onOpenExport}
-                    customAudioName={customAudioName}
-                    onAskCopilotAboutTrack={(track) => {
-                      onExecuteVoiceAction('PLAY_SEARCH', {
-                        query: `${track.title} ${track.artist}`,
-                      });
-                    }}
-                  />
-                  <CockpitControls
-                    isPlaying={isPlaying}
-                    onPlay={() => onPlay()}
-                    onStop={onStop}
-                    onNextTrack={onNextTrack}
-                    onPrevTrack={onPrevTrack}
-                    volume={volume}
-                    onVolumeChange={onVolumeChange}
-                    isNitro={isNitro}
-                    onToggleNitro={onToggleNitro}
-                    currentStation={currentStation}
-                    onSelectStation={onSelectStation}
-                    onCustomAudioFile={onCustomAudioFile}
-                    currentTrack={currentTrack}
-                    isLiked={isLiked}
-                    onToggleLike={() => onLikeTrack(currentTrack.id)}
-                    onOpenDownloadApp={onOpenDownloadApp}
-                    isConnecting={isConnecting}
-                  />
-                </motion.div>
-              )}
-
-              {activeTab === 'telemetry' && (
-                <motion.div
-                  key="tab-telemetry"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                >
-                  <TelemetryGauges telemetry={telemetry} isPlaying={isPlaying} />
-                </motion.div>
-              )}
-
-              {activeTab === 'catalog' && (
-                <motion.div
-                  key="tab-catalog"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                >
-                  <TrackCatalogPanel
-                    currentTrack={currentTrack}
-                    isPlaying={isPlaying}
-                    likedTrackIds={userPreferences.likedTrackIds}
-                    onPlayTrack={(track) => onPlay(track)}
-                    onToggleLike={onLikeTrack}
-                  />
-                </motion.div>
-              )}
-
-              {activeTab === 'profiles' && (
-                <motion.div
-                  key="tab-profiles"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                >
-                  <DriveProfiles
-                    currentProfile={currentProfile}
-                    onSelectProfile={onSelectProfile}
-                    onOpenAiEqualizer={onOpenAiEqualizer}
-                  />
-                </motion.div>
-              )}
-
-              {activeTab === 'copilot' && (
-                <motion.div
-                  key="tab-copilot"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  className="space-y-3"
-                >
-                  <VoiceControlModule
-                    isPlaying={isPlaying}
-                    volume={volume}
-                    isNitro={isNitro}
-                    currentTrackTitle={`${currentTrack.title} - ${currentTrack.artist}`}
-                    onExecuteAction={onExecuteVoiceAction}
-                    onOpenTranscriber={onOpenTranscriber}
-                  />
-                  <MusicChatbotRobot
-                    telemetry={telemetry}
-                    isPlaying={isPlaying}
-                    isNitro={isNitro}
-                    onExecuteAction={onExecuteVoiceAction}
-                    currentTrack={currentTrack}
-                  />
-                </motion.div>
-              )}
-
-              {activeTab === 'cockpit' && (
-                <motion.div
-                  key="tab-cockpit"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  className="space-y-3"
-                >
-                  {/* Theme selector inside the sun */}
-                  <div className="blue-lcd-screen p-3">
-                    <div className="text-[9px] font-mono-tech font-black text-cyan-300 uppercase mb-2">
-                      PALETA DO COCKPIT & SOL METÁLICO
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {THEME_OPTIONS.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            audioEngine.playTouchSound('switch');
-                            onSelectTheme(t.id);
-                          }}
-                          className={`px-2.5 py-1.5 rounded text-[9px] font-mono-tech font-bold uppercase border cursor-pointer transition-all ${
-                            currentTheme === t.id
-                              ? 'bg-amber-400 text-black border-white shadow-[0_0_10px_#fbbf24]'
-                              : 'bg-slate-900 text-sky-200 border-slate-600 hover:border-cyan-400'
-                          }`}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <GreenLcdTripComputer
-                    currentTheme={currentTheme}
-                    isPlaying={isPlaying}
-                    isNitro={isNitro}
-                    volume={volume}
-                    currentProfile={currentProfile}
-                    currentTrack={currentTrack}
-                    stationName={currentStation.name}
-                    bitrate={currentTrack.bitrate || '320 KBPS'}
-                  />
-
-                  <AndroidElectronicMarquee isPlaying={isPlaying} isNitro={isNitro} />
-
-                  <CockpitFooter currentHue={themeHue} onSelectHue={onSelectHue} />
-                </motion.div>
-              )}
-            </AnimatePresence>
           </div>
         </div>
 
-        {/* BOTTOM CURVED SOLAR TELEMETRY ARC (INSIDE THE BOTTOM DOME OF THE SUN) */}
-        <footer className="relative z-20 w-full md:w-[58%] flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[9px] sm:text-[10px] font-mono-tech text-amber-100/90 pb-0.5 md:pb-1 shrink-0">
-          <span>
-            RPM: <strong className="text-white">{isPlaying ? telemetry.rpm : 0}</strong>
-          </span>
-          <span>•</span>
-          <span>
-            TURBO: <strong className="text-cyan-300">{isPlaying ? telemetry.psi : '0.0'} PSI</strong>
-          </span>
-          <span>•</span>
-          <span>
-            POTÊNCIA:{' '}
-            <strong className={isNitro ? 'text-red-300' : 'text-amber-300'}>
-              {telemetry.hp}% HP
-            </strong>
-          </span>
-          <span className="hidden sm:inline">•</span>
-          <span className="hidden sm:inline text-slate-300/80">
-            ESPAÇO Play • N Nitro • M Mudo
+        {/* ALWAYS-VISIBLE THEME SWATCHES & LAYOUT MODE BAR */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+          {/* Theme Palette Swatches */}
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none max-w-full">
+            <span className="text-[9px] font-mono-tech font-black uppercase text-amber-300 flex items-center gap-1 shrink-0 mr-0.5">
+              <Palette className="w-3.5 h-3.5 text-cyan-300" />
+              TEMAS:
+            </span>
+            {THEME_OPTIONS.map((t) => {
+              const active = currentTheme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={active}
+                  title={`${t.label} (Layout ${t.layoutHint})`}
+                  onClick={() => {
+                    audioEngine.playTouchSound('switch');
+                    onSelectTheme(t.id);
+                  }}
+                  className={`shrink-0 min-h-[32px] px-2 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase flex items-center gap-1.5 cursor-pointer transition-all ${
+                    active
+                      ? 'bg-white/15 border-white text-white shadow-[0_0_12px_rgba(255,255,255,0.35)] scale-[1.03]'
+                      : 'bg-black/35 border-white/15 text-sky-200 hover:border-white/50 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full border border-white/75 shrink-0"
+                    style={{ background: t.swatch }}
+                  />
+                  <span>{t.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Layout Mode Switcher */}
+          <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+            <span className="text-[9px] font-mono-tech font-black uppercase text-cyan-300 flex items-center gap-1 shrink-0 mr-0.5">
+              <LayoutGrid className="w-3.5 h-3.5" />
+              LAYOUT:
+            </span>
+            {LAYOUT_OPTIONS.map((l) => {
+              const active = layoutMode === l.id;
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    audioEngine.playTouchSound('switch');
+                    onSelectLayout(l.id);
+                  }}
+                  className={`shrink-0 min-h-[32px] px-2 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase cursor-pointer transition-all ${
+                    active
+                      ? 'bg-amber-400 border-white text-black shadow-[0_0_10px_rgba(251,191,36,0.55)]'
+                      : 'bg-black/35 border-white/15 text-sky-200 hover:border-cyan-400/70 hover:text-white'
+                  }`}
+                >
+                  {l.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+      {/* PLAYER COMMAND CHAMBER - ADAPTIVE 4 LAYOUTS */}
+      <div className="w-full flex flex-col">
+        {layoutMode === 'split' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            {transportDeckBlock}
+            {moduleViewportBlock}
+          </div>
+        ) : layoutMode === 'stage-top' ? (
+          <div className="flex flex-col">
+            {moduleViewportBlock}
+            {transportDeckBlock}
+          </div>
+        ) : layoutMode === 'rack' ? (
+          <div className="flex flex-col gap-2.5 p-2 sm:p-3 bg-black/45">
+            {transportDeckBlock}
+            <div className="h-2 rounded-full bg-gradient-to-r from-slate-800 via-white/20 to-slate-800 border border-white/15 flex items-center justify-between px-3">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="text-[7px] font-mono-tech uppercase tracking-[0.25em] text-white/60">
+                RACK CHASSIS V8 • {currentProfile.label} DSP
+              </span>
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+            </div>
+            {moduleViewportBlock}
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            {transportDeckBlock}
+            {moduleViewportBlock}
+          </div>
+        )}
+
+        {/* BOTTOM TELEMETRY BAR */}
+        <footer className="px-3 sm:px-5 py-2.5 border-t theme-footer-surface flex flex-wrap items-center justify-center sm:justify-between gap-x-4 gap-y-1 text-[10px] font-mono-tech text-sky-200/90">
+          <div className="flex items-center gap-3">
+            <span>
+              RPM: <strong className="text-white">{isPlaying ? telemetry.rpm : 0}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              TURBO: <strong className="text-cyan-300">{isPlaying ? telemetry.psi : '0.0'} PSI</strong>
+            </span>
+            <span>•</span>
+            <span>
+              POTÊNCIA:{' '}
+              <strong className={isNitro ? 'text-red-400' : 'text-amber-300'}>
+                {telemetry.hp}% HP
+              </strong>
+            </span>
+          </div>
+          <span className="hidden sm:inline text-sky-300/80">
+            ESPAÇO Play/Pause • ←/→ Faixa • ↑/↓ Volume • N Nitro • M Mudo
           </span>
         </footer>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 };

@@ -4,15 +4,48 @@ class AudioEngine {
   private ctx: AudioContext | null = null;
   private audio: HTMLAudioElement | null = null;
   private source: MediaElementAudioSourceNode | null = null;
+  private subBassFilter: BiquadFilterNode | null = null;
   private lowFilter: BiquadFilterNode | null = null;
   private midFilter: BiquadFilterNode | null = null;
+  private presenceFilter: BiquadFilterNode | null = null;
   private highFilter: BiquadFilterNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private dryGain: GainNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private reverbWetGain: GainNode | null = null;
   private nitroGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private dataArray: Uint8Array<ArrayBuffer> | null = null;
   private timeDomainArray: Uint8Array<ArrayBuffer> | null = null;
   private isInitialized = false;
+  private currentEqTilt = { low: 0, mid: 0, high: 0, reverb: 0 };
+
+  private createStadiumImpulse(ctx: AudioContext): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const duration = 1.55;
+    const length = Math.floor(sampleRate * duration);
+    const impulse = ctx.createBuffer(2, length, sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / sampleRate;
+        // Early stadium slapback reflections + smooth exponential decay
+        const earlyBoost =
+          (Math.abs(t - 0.045) < 0.004 || Math.abs(t - 0.092) < 0.004 || Math.abs(t - 0.145) < 0.005)
+            ? 1.55
+            : 1.0;
+        const env = Math.pow(1 - i / length, 2.6) * earlyBoost;
+        const white = (Math.random() * 2 - 1) * env;
+        // Gentle lowpass damping so stadium air sounds rich and natural
+        lp = lp * 0.68 + white * 0.32;
+        data[i] = lp * (ch === 0 ? 0.85 : 0.88);
+      }
+    }
+    return impulse;
+  }
 
   public init() {
     if (this.isInitialized && this.ctx) {
@@ -38,21 +71,48 @@ class AudioEngine {
     this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
     this.timeDomainArray = new Uint8Array(this.analyser.frequencyBinCount);
 
+    this.subBassFilter = this.ctx.createBiquadFilter();
+    this.subBassFilter.type = 'lowshelf';
+    this.subBassFilter.frequency.value = 85;
+    this.subBassFilter.gain.value = 0;
+
     this.lowFilter = this.ctx.createBiquadFilter();
     this.lowFilter.type = 'lowshelf';
-    this.lowFilter.frequency.value = 320;
+    this.lowFilter.frequency.value = 250;
     this.lowFilter.gain.value = 0;
 
     this.midFilter = this.ctx.createBiquadFilter();
     this.midFilter.type = 'peaking';
-    this.midFilter.frequency.value = 1000;
-    this.midFilter.Q.value = 1;
+    this.midFilter.frequency.value = 1050;
+    this.midFilter.Q.value = 1.05;
     this.midFilter.gain.value = 0;
+
+    this.presenceFilter = this.ctx.createBiquadFilter();
+    this.presenceFilter.type = 'peaking';
+    this.presenceFilter.frequency.value = 3100;
+    this.presenceFilter.Q.value = 1.2;
+    this.presenceFilter.gain.value = 0;
 
     this.highFilter = this.ctx.createBiquadFilter();
     this.highFilter.type = 'highshelf';
-    this.highFilter.frequency.value = 3200;
+    this.highFilter.frequency.value = 6500;
     this.highFilter.gain.value = 0;
+
+    this.compressor = this.ctx.createDynamicsCompressor();
+    this.compressor.threshold.value = -14;
+    this.compressor.knee.value = 12;
+    this.compressor.ratio.value = 3.5;
+    this.compressor.attack.value = 0.005;
+    this.compressor.release.value = 0.16;
+
+    this.dryGain = this.ctx.createGain();
+    this.dryGain.gain.value = 1.0;
+
+    this.reverbNode = this.ctx.createConvolver();
+    this.reverbNode.buffer = this.createStadiumImpulse(this.ctx);
+
+    this.reverbWetGain = this.ctx.createGain();
+    this.reverbWetGain.gain.value = 0.0;
 
     this.nitroGain = this.ctx.createGain();
     this.nitroGain.gain.value = 1.0;
@@ -62,11 +122,23 @@ class AudioEngine {
 
     this.source = this.ctx.createMediaElementSource(this.audio);
 
-    // Audio node routing
-    this.source.connect(this.lowFilter);
+    // 5-Band EQ + Compressor + Parallel Stadium Reverb DSP Graph
+    this.source.connect(this.subBassFilter);
+    this.subBassFilter.connect(this.lowFilter);
     this.lowFilter.connect(this.midFilter);
-    this.midFilter.connect(this.highFilter);
-    this.highFilter.connect(this.nitroGain);
+    this.midFilter.connect(this.presenceFilter);
+    this.presenceFilter.connect(this.highFilter);
+    this.highFilter.connect(this.compressor);
+
+    // Dry path
+    this.compressor.connect(this.dryGain);
+    this.dryGain.connect(this.nitroGain);
+
+    // Parallel Stadium Reverb path
+    this.compressor.connect(this.reverbNode);
+    this.reverbNode.connect(this.reverbWetGain);
+    this.reverbWetGain.connect(this.nitroGain);
+
     this.nitroGain.connect(this.masterGain);
     this.masterGain.connect(this.analyser);
     this.analyser.connect(this.ctx.destination);
@@ -207,15 +279,19 @@ class AudioEngine {
       const midWeight = Math.exp(-Math.pow((ratio - 0.45) / 0.24, 2));
       const highWeight = Math.exp(-Math.pow((ratio - 0.85) / 0.25, 2));
 
+      const lowEqFactor = Math.max(0.45, 1 + this.currentEqTilt.low * 0.045);
+      const midEqFactor = Math.max(0.55, 1 + this.currentEqTilt.mid * 0.045);
+      const highEqFactor = Math.max(0.45, 1 + this.currentEqTilt.high * 0.045);
+
       const harmonicRipple =
         0.5 +
         0.3 * Math.sin(now * 9.5 + i * 0.65) +
         0.2 * Math.cos(now * 16.2 - i * 1.1);
 
       const raw =
-        (subWeight * (0.28 + kickEnv * 0.72) +
-          midWeight * (0.2 + snareEnv * 0.48 + harmonicRipple * 0.34) +
-          highWeight * (0.14 + hihatEnv * 0.55 + harmonicRipple * 0.3)) *
+        (subWeight * (0.28 + kickEnv * 0.72) * lowEqFactor +
+          midWeight * (0.2 + snareEnv * 0.48 + harmonicRipple * 0.34) * midEqFactor +
+          highWeight * (0.14 + hihatEnv * 0.55 + harmonicRipple * 0.3) * highEqFactor) *
         volScale;
 
       const target = Math.max(0.06, Math.min(1, raw));
@@ -260,16 +336,92 @@ class AudioEngine {
     }
   }
 
-  public setEqualizer(low: number, mid: number, high: number) {
+  public setEqualizer(
+    low: number,
+    mid: number,
+    high: number,
+    options?: { subBass?: number; presence?: number; reverbWet?: number; presetId?: string }
+  ) {
+    let subBass = options?.subBass ?? Math.round(low * 0.75);
+    let lowVal = low;
+    let midVal = mid;
+    let presence = options?.presence ?? Math.round(mid * 0.4 + high * 0.4);
+    let highVal = high;
+    let reverbWet = options?.reverbWet ?? 0;
+
+    // Fine-tuned studio curves for named acoustic presets
+    switch (options?.presetId) {
+      case 'NORMAL':
+        subBass = 0;
+        lowVal = 0;
+        midVal = 0;
+        presence = 0;
+        highVal = 0;
+        reverbWet = 0;
+        break;
+      case 'BASS':
+        subBass = 11;
+        lowVal = 8;
+        midVal = -2.5;
+        presence = 1.5;
+        highVal = 3;
+        reverbWet = 0.04;
+        break;
+      case 'STADIUM':
+        subBass = 5;
+        lowVal = 4;
+        midVal = -1.5;
+        presence = 4.5;
+        highVal = 5.5;
+        reverbWet = 0.58;
+        break;
+      case 'SOFT':
+        subBass = 2;
+        lowVal = 3;
+        midVal = -2;
+        presence = -4;
+        highVal = -6.5;
+        reverbWet = 0.08;
+        break;
+      case 'VOICE':
+        subBass = -10;
+        lowVal = -6;
+        midVal = 6.5;
+        presence = 8.5;
+        highVal = 2;
+        reverbWet = 0;
+        break;
+      default:
+        break;
+    }
+
+    this.currentEqTilt = { low: lowVal, mid: midVal, high: highVal, reverb: reverbWet };
+
     if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+
+    const t = this.ctx.currentTime;
+    if (this.subBassFilter) {
+      this.subBassFilter.gain.setTargetAtTime(subBass, t, 0.06);
+    }
     if (this.lowFilter) {
-      this.lowFilter.gain.setTargetAtTime(low, this.ctx.currentTime, 0.1);
+      this.lowFilter.gain.setTargetAtTime(lowVal, t, 0.06);
     }
     if (this.midFilter) {
-      this.midFilter.gain.setTargetAtTime(mid, this.ctx.currentTime, 0.1);
+      this.midFilter.gain.setTargetAtTime(midVal, t, 0.06);
+    }
+    if (this.presenceFilter) {
+      this.presenceFilter.gain.setTargetAtTime(presence, t, 0.06);
     }
     if (this.highFilter) {
-      this.highFilter.gain.setTargetAtTime(high, this.ctx.currentTime, 0.1);
+      this.highFilter.gain.setTargetAtTime(highVal, t, 0.06);
+    }
+    if (this.dryGain && this.reverbWetGain) {
+      const clampedWet = Math.max(0, Math.min(0.85, reverbWet));
+      this.dryGain.gain.setTargetAtTime(1.0 - clampedWet * 0.25, t, 0.08);
+      this.reverbWetGain.gain.setTargetAtTime(clampedWet, t, 0.08);
     }
   }
 

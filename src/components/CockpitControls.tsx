@@ -7,7 +7,7 @@ import { Track } from '../types/smartAudio';
 
 interface Props {
   isPlaying: boolean;
-  onPlay: () => void;
+  onPlay: (origin?: { x: number; y: number }) => void;
   onStop: () => void;
   onNextTrack?: () => void;
   onPrevTrack?: () => void;
@@ -196,9 +196,13 @@ export const CockpitControls: React.FC<Props> = ({
           <div className="grid grid-cols-2 gap-2">
             {/* GREEN IGNITION BUTTON - SOM REALISTA DE IGNIÇÃO V8 */}
             <button
-              onClick={() => {
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
                 audioEngine.playIgnitionSound();
-                onPlay();
+                onPlay({
+                  x: rect.left + rect.width / 2,
+                  y: rect.top + rect.height / 2,
+                });
               }}
               disabled={isPlaying || isConnecting}
               className={`min-h-[56px] py-3.5 px-3 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${

@@ -38,16 +38,22 @@ async function startServer() {
     });
   });
 
-  // Live Streaming ICY & Mount Metadata for Intercontinental Motor Sound (Zeno wzcgaal0dnltv)
+  const albumLookupCache = new Map<string, { album: string; year?: string; genre?: string }>();
+  const trackSearchCache = new Map<string, any>();
+
+  // Live Streaming ICY & Mount Metadata for Zeno.fm stations
   app.get('/api/stream/live-metadata', async (req, res) => {
     try {
-      const zenoKey = 'wzcgaal0dnltv';
+      const requestedKey = typeof req.query.zenoKey === 'string' ? req.query.zenoKey.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+      const zenoKey = requestedKey || 'wzcgaal0dnltv';
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 2500);
 
       let detectedTitle = '';
       let detectedArtist = '';
-      let detectedAlbum = 'Intercontinental V8 Master Disc';
+      let detectedAlbum = '';
+      let detectedYear = '';
+      let detectedGenre = '';
 
       try {
         const zenoRes = await fetch(`https://api.zeno.fm/mounts/metadata/subscribe/${zenoKey}`, {
@@ -57,34 +63,99 @@ async function startServer() {
             'Accept': 'text/event-stream, application/json',
           },
         });
-        clearTimeout(timeout);
 
-        if (zenoRes.ok) {
-          const text = await zenoRes.text();
-          const match = text.match(/"streamTitle"\s*:\s*"([^"]+)"/i) || text.match(/"title"\s*:\s*"([^"]+)"/i);
-          if (match && match[1]) {
-            const rawTitle = match[1].trim();
-            if (rawTitle.includes(' - ')) {
-              const parts = rawTitle.split(' - ');
-              detectedArtist = parts[0].trim();
-              detectedTitle = parts.slice(1).join(' - ').trim();
-            } else {
-              detectedTitle = rawTitle;
-              detectedArtist = 'Intercontinental V8 Stream';
+        if (zenoRes.ok && zenoRes.body) {
+          const reader = zenoRes.body.getReader();
+          const decoder = new TextDecoder();
+          let buffered = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffered += decoder.decode(value, { stream: true });
+
+            const match = buffered.match(/"streamTitle"\s*:\s*"([^"]+)"/i) || buffered.match(/"title"\s*:\s*"([^"]+)"/i);
+            const albumMatch = buffered.match(/"streamAlbum"\s*:\s*"([^"]+)"/i) || buffered.match(/"album"\s*:\s*"([^"]+)"/i);
+
+            if (albumMatch && albumMatch[1]) {
+              detectedAlbum = albumMatch[1].trim();
+            }
+
+            if (match && match[1]) {
+              const rawTitle = match[1].trim();
+              if (rawTitle.includes(' - ')) {
+                const parts = rawTitle.split(' - ');
+                detectedArtist = parts[0].trim();
+                detectedTitle = parts.slice(1).join(' - ').trim();
+              } else {
+                detectedTitle = rawTitle;
+                detectedArtist = 'Intercontinental V8 Stream';
+              }
+              await reader.cancel().catch(() => {});
+              break;
+            }
+
+            if (buffered.length > 4096) {
+              await reader.cancel().catch(() => {});
+              break;
             }
           }
         }
       } catch (err) {
+        // Timeout or aborted SSE stream falls back cleanly below
+      } finally {
         clearTimeout(timeout);
+        controller.abort();
       }
 
       if (detectedTitle && detectedArtist) {
+        // Enrich album & release year from public iTunes Search catalog if Zeno stream omits album
+        if (!detectedAlbum && detectedArtist !== 'Intercontinental V8 Stream') {
+          const cacheKey = `${detectedArtist.toLowerCase()}::${detectedTitle.toLowerCase()}`;
+          const cached = albumLookupCache.get(cacheKey);
+          if (cached) {
+            detectedAlbum = cached.album;
+            detectedYear = cached.year || '';
+            detectedGenre = cached.genre || '';
+          } else {
+            const itunesController = new AbortController();
+            const itunesTimeout = setTimeout(() => itunesController.abort(), 2000);
+            try {
+              const q = encodeURIComponent(`${detectedArtist} ${detectedTitle}`);
+              const itunesRes = await fetch(`https://itunes.apple.com/search?term=${q}&entity=song&limit=1`, {
+                signal: itunesController.signal,
+              });
+              if (itunesRes.ok) {
+                const itunesData: any = await itunesRes.json();
+                const hit = itunesData?.results?.[0];
+                if (hit?.collectionName) {
+                  detectedAlbum = String(hit.collectionName).trim();
+                  detectedYear = hit.releaseDate ? String(hit.releaseDate).slice(0, 4) : '';
+                  detectedGenre = hit.primaryGenreName ? String(hit.primaryGenreName).trim() : '';
+                  albumLookupCache.set(cacheKey, {
+                    album: detectedAlbum,
+                    year: detectedYear || undefined,
+                    genre: detectedGenre || undefined,
+                  });
+                }
+              }
+            } catch {
+              // Silent fallback when iTunes lookup is unavailable
+            } finally {
+              clearTimeout(itunesTimeout);
+            }
+          }
+        }
+
         return res.json({
           status: 'live_stream',
           title: detectedTitle,
           artist: detectedArtist,
-          album: detectedAlbum,
-          genre: 'Automotive & V8 Dance / High Speed Hits',
+          album: detectedAlbum || 'Transmissão Ao Vivo • Rádio V8',
+          year: detectedYear || undefined,
+          hasExplicitAlbum: Boolean(detectedAlbum),
+          isRealStreamMetadata: true,
+          genre: detectedGenre || 'Automotive & V8 Dance / High Speed Hits',
           station: 'INTERCONTINENTAL MOTOR SOUND',
           bitrate: '320 Kbps HQ Lossless',
           isLiveBroadcast: true,
@@ -96,6 +167,8 @@ async function startServer() {
         title: 'Intercontinental V8 Speed Anthem',
         artist: 'Motor Sound All-Stars',
         album: 'Disco Master V8 / Edição Especial',
+        hasExplicitAlbum: true,
+        isRealStreamMetadata: false,
         genre: 'Automotive & V8 Dance / High Speed Hits',
         station: 'INTERCONTINENTAL MOTOR SOUND',
         bitrate: '320 Kbps HQ Lossless',
@@ -107,10 +180,119 @@ async function startServer() {
         title: 'Intercontinental V8 Speed Anthem',
         artist: 'Motor Sound All-Stars',
         album: 'Disco Master V8 / Edição Especial',
+        hasExplicitAlbum: true,
+        isRealStreamMetadata: false,
         genre: 'Automotive & V8 Dance / High Speed Hits',
         station: 'INTERCONTINENTAL MOTOR SOUND',
         bitrate: '320 Kbps HQ Lossless',
         isLiveBroadcast: true,
+      });
+    }
+  });
+
+  // 0.5 Listener Info & Discography Lookup via Google Search Grounding (gemini-4-hydrogen)
+  app.post('/api/ai/track-search-info', async (req, res) => {
+    try {
+      const { title, artist, album, stationName } = req.body || {};
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(503).json({
+          error: 'Chave da API Gemini não configurada no servidor.',
+        });
+      }
+
+      const cleanTitle = String(title || '').trim();
+      const cleanArtist = String(artist || '').trim();
+      const cleanAlbum = String(album || '').trim();
+
+      if (!cleanTitle && !cleanArtist) {
+        return res.status(400).json({
+          error: 'Informe ao menos o título da música ou o nome do artista.',
+        });
+      }
+
+      const cacheKey = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+      if (trackSearchCache.has(cacheKey)) {
+        return res.json(trackSearchCache.get(cacheKey));
+      }
+
+      const queryContext = [
+        cleanTitle ? `Música: "${cleanTitle}"` : '',
+        cleanArtist ? `Artista: "${cleanArtist}"` : '',
+        cleanAlbum ? `Álbum atual: "${cleanAlbum}"` : '',
+        stationName ? `Estação/Rádio: "${stationName}"` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      const prompt = `Pesquise no Google informações reais e atualizadas sobre esta faixa musical para exibir aos ouvintes da rádio:
+${queryContext}
+
+Responda em português do Brasil seguindo EXATAMENTE este formato de 4 linhas (se algum dado não existir publicamente para uma faixa original/estação, informe claramente sem inventar):
+ARTISTA: <nome completo ou confirmado do artista/banda>
+ALBUM: <nome oficial do álbum, EP, single ou coletânea>
+ANO: <ano de lançamento>
+RESUMO: <resumo objetivo em 2 frases sobre o artista, o álbum e uma curiosidade real para os ouvintes>`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      const artistMatch = rawText.match(/^ARTISTA:\s*(.+)$/im);
+      const albumMatch = rawText.match(/^ALBUM:\s*(.+)$/im);
+      const yearMatch = rawText.match(/^ANO:\s*(.+)$/im);
+      const summaryMatch = rawText.match(/^RESUMO:\s*([\s\S]+)$/im);
+
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const seenUris = new Set<string>();
+      const sources: { title: string; uri: string }[] = [];
+      for (const chunk of rawChunks) {
+        const uri = chunk?.web?.uri;
+        if (uri && !seenUris.has(uri)) {
+          seenUris.add(uri);
+          sources.push({
+            title: chunk.web?.title || uri,
+            uri,
+          });
+        }
+      }
+
+      const payload = {
+        artist: artistMatch?.[1]?.trim() || cleanArtist || 'Artista não identificado',
+        album: albumMatch?.[1]?.trim() || cleanAlbum || 'Single / Rádio Ao Vivo',
+        year: yearMatch?.[1]?.trim() || '',
+        listenerInfo: summaryMatch?.[1]?.trim() || rawText,
+        rawText,
+        sources,
+        modelUsed: 'gemini-4-hydrogen',
+      };
+
+      trackSearchCache.set(cacheKey, payload);
+      res.json(payload);
+    } catch (error: any) {
+      let status = Number(error?.status) || 500;
+      let readableError = error?.message || 'Falha ao consultar informações do artista e álbum no Google Search.';
+      try {
+        const parsedErr = JSON.parse(readableError);
+        if (parsedErr?.error?.code) status = Number(parsedErr.error.code);
+        if (parsedErr?.error?.message) readableError = parsedErr.error.message;
+      } catch {
+        // Plain string error
+      }
+      if (status === 429) {
+        console.warn('Quota Gemini (429) atingida em /api/ai/track-search-info.');
+        return res.status(429).json({
+          error:
+            'Limite de cota da API Gemini (429) atingido para busca no Google. Verifique a chave/plano em Settings > Secrets ou tente novamente mais tarde.',
+        });
+      }
+      console.warn('Falha em /api/ai/track-search-info:', readableError);
+      res.status(status).json({
+        error: readableError,
       });
     }
   });
@@ -146,7 +328,7 @@ Instruções:
 `;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
           systemInstruction:
@@ -331,7 +513,7 @@ Possíveis ações (action):
 `;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
           systemInstruction:
@@ -415,7 +597,7 @@ Retorne um conceito de playlist empolgante, com título atraente, descrição en
 `;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: aiPrompt,
         config: {
           systemInstruction:
@@ -484,7 +666,7 @@ Escolha as 4 melhores faixas e dê uma justificativa personalizada para cada uma
 `;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
           systemInstruction:
@@ -537,7 +719,7 @@ Escolha as 4 melhores faixas e dê uma justificativa personalizada para cada uma
       const userPrompt = prompt || 'Máxima imersão V8 nasfalto seco';
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: `Crie uma equalização automotiva acústica precisa para a seguinte condição ou estilo musical: "${userPrompt}".
 Calcule os ganhos em dB para Low Shelf (Sub-graves a 320Hz), Peaking (Médios a 1000Hz) e High Shelf (Agudos a 3200Hz).
 Também sugira RPM sonoro, pressão de turbo PSI e uma cor temática do painel em rotação de matriz (hue de 0 a 360).`,
@@ -634,7 +816,7 @@ Gere um diagnóstico de telemetria futurista de 2 frases e uma recomendação de
 `;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: scanPrompt,
         config: {
           responseMimeType: 'application/json',

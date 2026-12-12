@@ -8,6 +8,7 @@ interface Props {
   themeHue: number;
   bpm?: number;
   volume?: number;
+  ignitionPulse?: number;
 }
 
 const BAR_COUNT = 56;
@@ -18,15 +19,50 @@ export const AudioVisualizer: React.FC<Props> = ({
   themeHue,
   bpm = 128,
   volume = 80,
+  ignitionPulse = 0,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bandsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const peakCapsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
   const peakHoldTimersRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
+  const ignitionEnergyRef = useRef<number>(0);
+  const ignitionSparksRef = useRef<
+    { x: number; y: number; vx: number; vy: number; size: number; life: number; maxLife: number; hue: number }[]
+  >([]);
+  const lastIgnitionPulseRef = useRef<number>(ignitionPulse);
   const [visMode, setVisMode] = useState<'spectrogram' | 'mirror' | 'oscilloscope' | 'radar'>('spectrogram');
   const [colorScheme, setColorScheme] = useState<'rainbow' | 'sunset' | 'matrix' | 'volcano' | 'cyan'>('cyan');
   const [showHudStamp, setShowHudStamp] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!ignitionPulse || ignitionPulse === lastIgnitionPulseRef.current) return;
+    lastIgnitionPulseRef.current = ignitionPulse;
+    ignitionEnergyRef.current = 1.0;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.65;
+
+    for (let i = 0; i < 48; i++) {
+      const spreadX = (Math.random() - 0.5) * w * 0.65;
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;
+      const speed = 130 + Math.random() * 340;
+      ignitionSparksRef.current.push({
+        x: cx + spreadX * 0.35,
+        y: cy + (Math.random() - 0.5) * h * 0.25,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 1.8 + Math.random() * 2.8,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.75,
+        hue: isNitro ? 10 + Math.random() * 25 : Math.random() < 0.3 ? 190 : 28 + Math.random() * 28,
+      });
+    }
+  }, [ignitionPulse, isNitro]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -116,6 +152,18 @@ export const AudioVisualizer: React.FC<Props> = ({
 
       audioEngine.getSpectrumBands(bands, BAR_COUNT, isPlaying, bpm, isNitro, volume);
 
+      // Inject decaying V8 ignition shockwave ripple across spectrum bands
+      if (ignitionEnergyRef.current > 0.01) {
+        const waveStrength = ignitionEnergyRef.current;
+        const waveFront = (1 - waveStrength) * (BAR_COUNT * 0.55);
+        for (let i = 0; i < BAR_COUNT; i++) {
+          const distFromCenter = Math.abs(i - BAR_COUNT * 0.5);
+          const wavePulse = Math.exp(-Math.pow(distFromCenter - waveFront, 2) / 28);
+          bands[i] = Math.min(1, bands[i] + waveStrength * (0.35 + 0.65 * wavePulse));
+        }
+        ignitionEnergyRef.current = Math.max(0, ignitionEnergyRef.current - dt * 1.15);
+      }
+
       // Update delta-normalized peak caps for ultra-crisp ballistic drop
       for (let i = 0; i < BAR_COUNT; i++) {
         const val = bands[i];
@@ -129,7 +177,7 @@ export const AudioVisualizer: React.FC<Props> = ({
         }
       }
 
-      const hasEnergy = isPlaying || peaks.some((p) => p > 0.02);
+      const hasEnergy = isPlaying || peaks.some((p) => p > 0.02) || ignitionSparksRef.current.length > 0;
 
       if (!hasEnergy) {
         const idleColor = isNitro ? 'rgba(255, 90, 60, 0.48)' : 'rgba(0, 240, 255, 0.45)';
@@ -265,6 +313,52 @@ export const AudioVisualizer: React.FC<Props> = ({
         ctx.moveTo(cx, cy);
         ctx.lineTo(cx + Math.cos(sweep) * radius, cy + Math.sin(sweep) * radius);
         ctx.stroke();
+      }
+
+      // Overlay V8 ignition sparks & expanding shockwave ring inside the spectrum canvas
+      const sparks = ignitionSparksRef.current;
+      if (ignitionEnergyRef.current > 0.02) {
+        const progress = 1 - ignitionEnergyRef.current;
+        const maxR = Math.hypot(width * 0.5, height * 0.5);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = isNitro ? '#ff5522' : '#fbbf24';
+        ctx.globalAlpha = ignitionEnergyRef.current * 0.7;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(width * 0.5, height * 0.65, 12 + progress * maxR * 0.9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (sparks.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const sp = sparks[i];
+          sp.life += dt;
+          if (sp.life >= sp.maxLife) {
+            sparks.splice(i, 1);
+            continue;
+          }
+          const prevX = sp.x;
+          const prevY = sp.y;
+          sp.vx *= Math.pow(0.95, dt * 60);
+          sp.vy = sp.vy * Math.pow(0.95, dt * 60) + 260 * dt;
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+
+          const alpha = 1 - sp.life / sp.maxLife;
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = `hsla(${sp.hue}, 100%, 66%, ${alpha})`;
+          ctx.lineWidth = sp.size;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(prevX, prevY);
+          ctx.lineTo(sp.x, sp.y);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     };
 

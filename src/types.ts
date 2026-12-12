@@ -10,6 +10,8 @@ export type CockpitTheme =
   | 'gold-luxury'
   | 'synthwave-sunset';
 
+export type PlayerLayoutMode = 'cockpit' | 'split' | 'stage-top' | 'rack';
+
 export interface RadioStation {
   id: string;
   name: string;
@@ -34,6 +36,9 @@ export interface EQProfile {
   lowGain: number; // dB (-12 to +14)
   midGain: number; // dB (-10 to +10)
   highGain: number; // dB (-10 to +12)
+  subBassGain?: number; // dB for 85Hz sub-bass shelf
+  presenceGain?: number; // dB for 3.1kHz vocal/stage clarity
+  reverbWet?: number; // 0..1 spatial stadium reverb mix
   accentColor: string;
   rpmBoost: number;
 }

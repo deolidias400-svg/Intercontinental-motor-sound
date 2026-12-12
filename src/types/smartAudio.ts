@@ -15,6 +15,8 @@ export interface Track {
   trivia?: string;
   color?: string;
   keySignature?: string;
+  listenerInfo?: string;
+  groundingSources?: { title: string; uri: string }[];
 }
 
 export interface UserPreferences {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { CockpitTheme, RadioStation, EQProfile, TelemetryData } from './types';
+import { CockpitTheme, PlayerLayoutMode, RadioStation, EQProfile, TelemetryData } from './types';
 import { Track, UserPreferences } from './types/smartAudio';
 import { RADIO_STATIONS } from './data/radioStations';
 import { TRACK_CATALOG } from './data/trackCatalog';
@@ -26,9 +26,23 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
+const THEME_LAYOUT_MAP: Record<CockpitTheme, PlayerLayoutMode> = {
+  default: 'cockpit',
+  'gold-luxury': 'split',
+  volcano: 'rack',
+  'purple-neon': 'stage-top',
+  'green-racing': 'split',
+  cyberpunk: 'stage-top',
+  'synthwave-sunset': 'cockpit',
+  chrome: 'cockpit',
+  metal: 'rack',
+  dark: 'rack',
+};
+
 export default function App() {
-  // Theme state
+  // Theme & Layout state
   const [currentTheme, setCurrentTheme] = useState<CockpitTheme>('default');
+  const [layoutMode, setLayoutMode] = useState<PlayerLayoutMode>('cockpit');
   const [themeHue, setThemeHue] = useState<number>(0);
 
   // Active solar core tab & ambient Android stage
@@ -58,6 +72,24 @@ export default function App() {
     album: 'Disco Master V8 / Edição Especial',
   }));
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(getStoredPreferences());
+  const [ignitionEvent, setIgnitionEvent] = useState<{
+    id: number;
+    origin?: { x: number; y: number };
+  }>({ id: 0 });
+  const [isSearchingTrackInfo, setIsSearchingTrackInfo] = useState<boolean>(false);
+  const [trackSearchError, setTrackSearchError] = useState<string | null>(null);
+  const trackInfoCacheRef = useRef<
+    Map<
+      string,
+      {
+        artist: string;
+        album: string;
+        year?: string;
+        listenerInfo?: string;
+        sources?: { title: string; uri: string }[];
+      }
+    >
+  >(new Map());
 
   // AI Modal, Transcriber Modal, Export Modal & PWA Download Modal
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
@@ -91,36 +123,141 @@ export default function App() {
     };
   }, []);
 
-  // Restore saved theme on initial mount
+  // Restore saved theme & layout on initial mount
   useEffect(() => {
-    const saved = localStorage.getItem('cockpit-theme') as CockpitTheme;
-    if (saved) {
-      handleSelectTheme(saved);
+    const savedTheme = localStorage.getItem('cockpit-theme') as CockpitTheme | null;
+    const savedLayout = localStorage.getItem('cockpit-layout') as PlayerLayoutMode | null;
+
+    if (savedTheme) {
+      setCurrentTheme(savedTheme);
+      if (savedTheme === 'default') {
+        document.documentElement.removeAttribute('data-theme');
+      } else {
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      }
+    }
+
+    if (
+      savedLayout === 'cockpit' ||
+      savedLayout === 'split' ||
+      savedLayout === 'stage-top' ||
+      savedLayout === 'rack'
+    ) {
+      setLayoutMode(savedLayout);
+    } else if (savedTheme && THEME_LAYOUT_MAP[savedTheme]) {
+      setLayoutMode(THEME_LAYOUT_MAP[savedTheme]);
     }
   }, []);
+
+  const handleLookupTrackInfo = useCallback(
+    async (overrideTrack?: Track, forceRefresh = false) => {
+      const target = overrideTrack || currentTrack;
+      const title = (overrideTrack ? overrideTrack.title : customAudioName || target.title || '').trim();
+      const artist = (target.artist || '').trim();
+      const cacheKey = `${artist.toLowerCase()}::${title.toLowerCase()}`;
+
+      if (!forceRefresh && trackInfoCacheRef.current.has(cacheKey)) {
+        const cached = trackInfoCacheRef.current.get(cacheKey)!;
+        setCurrentTrack((prev) => ({
+          ...prev,
+          artist: cached.artist || prev.artist,
+          album: cached.album || prev.album,
+          year: cached.year || prev.year,
+          listenerInfo: cached.listenerInfo || prev.listenerInfo,
+          trivia: cached.listenerInfo || prev.trivia,
+          groundingSources: cached.sources,
+        }));
+        setTrackSearchError(null);
+        return;
+      }
+
+      setIsSearchingTrackInfo(true);
+      setTrackSearchError(null);
+
+      try {
+        const res = await fetch('/api/ai/track-search-info', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            artist,
+            album: target.album,
+            stationName: currentStation.name,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Não foi possível buscar informações do artista e álbum.');
+        }
+
+        const resolved = {
+          artist: data.artist || artist,
+          album: data.album || target.album || 'Single / Rádio Ao Vivo',
+          year: data.year || undefined,
+          listenerInfo: data.listenerInfo || data.rawText || undefined,
+          sources: Array.isArray(data.sources) ? data.sources : [],
+        };
+
+        trackInfoCacheRef.current.set(cacheKey, resolved);
+
+        setCurrentTrack((prev) => ({
+          ...prev,
+          artist: resolved.artist || prev.artist,
+          album: resolved.album || prev.album,
+          year: resolved.year || prev.year,
+          listenerInfo: resolved.listenerInfo,
+          trivia: resolved.listenerInfo || prev.trivia,
+          groundingSources: resolved.sources,
+        }));
+      } catch (err: any) {
+        setTrackSearchError(err?.message || 'Erro ao consultar Google Search.');
+      } finally {
+        setIsSearchingTrackInfo(false);
+      }
+    },
+    [currentTrack, customAudioName, currentStation.name]
+  );
 
   // Polling de metadados do streaming ao vivo (nome da música, cantor e disco)
   useEffect(() => {
     let isCancelled = false;
 
+    const extractZenoKey = (url: string) => {
+      const m = url.match(/stream\.zeno\.fm\/([a-zA-Z0-9_-]+)/i);
+      return m ? m[1] : 'wzcgaal0dnltv';
+    };
+
     const fetchLiveStreamMetadata = async () => {
       try {
-        const res = await fetch('/api/stream/live-metadata');
+        const zenoKey = extractZenoKey(currentStation.url);
+        const res = await fetch(`/api/stream/live-metadata?zenoKey=${encodeURIComponent(zenoKey)}`);
         if (!res.ok) return;
         const data = await res.json();
         if (isCancelled) return;
 
         if (data && data.title && data.artist) {
+          const cacheKey = `${String(data.artist).toLowerCase()}::${String(data.title).toLowerCase()}`;
+          const cachedInfo = trackInfoCacheRef.current.get(cacheKey);
+
           setCurrentTrack((prev) => {
             if (customAudioName) return prev;
-            if (prev.title === data.title && prev.artist === data.artist) return prev;
+            const changed =
+              prev.title !== data.title ||
+              prev.artist !== data.artist ||
+              (data.album && prev.album !== data.album);
+            if (!changed && (!cachedInfo || prev.album === cachedInfo.album)) return prev;
             return {
               ...prev,
               title: data.title,
-              artist: data.artist,
-              album: data.album || prev.album,
+              artist: cachedInfo?.artist || data.artist,
+              album: cachedInfo?.album || data.album || prev.album,
+              year: cachedInfo?.year || data.year || prev.year,
               genre: data.genre || prev.genre,
               bitrate: data.bitrate || prev.bitrate,
+              listenerInfo: cachedInfo?.listenerInfo || prev.listenerInfo,
+              trivia: cachedInfo?.listenerInfo || prev.trivia,
+              groundingSources: cachedInfo?.sources || prev.groundingSources,
             };
           });
         }
@@ -136,7 +273,7 @@ export default function App() {
       isCancelled = true;
       clearInterval(interval);
     };
-  }, [customAudioName]);
+  }, [customAudioName, currentStation.url]);
 
   // Sons de clique em todos os botões do player (como em um sistema operacional)
   useEffect(() => {
@@ -172,6 +309,15 @@ export default function App() {
       document.documentElement.setAttribute('data-theme', theme);
     }
     localStorage.setItem('cockpit-theme', theme);
+
+    const nextLayout = THEME_LAYOUT_MAP[theme] || 'cockpit';
+    setLayoutMode(nextLayout);
+    localStorage.setItem('cockpit-layout', nextLayout);
+  };
+
+  const handleSelectLayout = (mode: PlayerLayoutMode) => {
+    setLayoutMode(mode);
+    localStorage.setItem('cockpit-layout', mode);
   };
 
   const handleToggleAndroidStage = () => {
@@ -289,12 +435,20 @@ export default function App() {
     });
   }, []);
 
+  const triggerV8Ignition = useCallback((origin?: { x: number; y: number }) => {
+    setIgnitionEvent((prev) => ({
+      id: prev.id + 1,
+      origin,
+    }));
+  }, []);
+
   // Audio Playback Handlers - Ignição Instantânea
-  const handlePlay = useCallback((trackToPlay?: Track) => {
+  const handlePlay = useCallback((trackToPlay?: Track, origin?: { x: number; y: number }) => {
     audioEngine.init();
     const audioEl = audioEngine.getAudioElement();
     if (!audioEl) return;
 
+    triggerV8Ignition(origin);
     setIsConnecting(true);
 
     const targetTrack = trackToPlay || currentTrack;
@@ -312,7 +466,12 @@ export default function App() {
     }
 
     audioEngine.setVolume(volume / 100);
-    audioEngine.setEqualizer(currentProfile.lowGain, currentProfile.midGain, currentProfile.highGain);
+    audioEngine.setEqualizer(currentProfile.lowGain, currentProfile.midGain, currentProfile.highGain, {
+      subBass: currentProfile.subBassGain,
+      presence: currentProfile.presenceGain,
+      reverbWet: currentProfile.reverbWet,
+      presetId: currentProfile.id,
+    });
     audioEngine.setNitro(isNitro);
 
     const playPromise = audioEl.play();
@@ -341,7 +500,7 @@ export default function App() {
       setIsConnecting(false);
       recordPlayInHistory(targetTrack);
     }
-  }, [currentTrack, currentStation.url, volume, currentProfile, isNitro, recordPlayInHistory]);
+  }, [currentTrack, currentStation.url, volume, currentProfile, isNitro, recordPlayInHistory, triggerV8Ignition]);
 
   const handleStop = useCallback(() => {
     const audioEl = audioEngine.getAudioElement();
@@ -352,13 +511,13 @@ export default function App() {
     setIsConnecting(false);
   }, []);
 
-  const handleTogglePlay = useCallback(() => {
+  const handleTogglePlay = useCallback((origin?: { x: number; y: number }) => {
     if (isPlaying) {
       audioEngine.playEngineShutdownSound();
       handleStop();
     } else {
       audioEngine.playIgnitionSound();
-      handlePlay();
+      handlePlay(undefined, origin);
     }
   }, [isPlaying, handlePlay, handleStop]);
 
@@ -459,8 +618,14 @@ export default function App() {
   ]);
 
   const handleSelectProfile = (profile: EQProfile) => {
+    audioEngine.init();
     setCurrentProfile(profile);
-    audioEngine.setEqualizer(profile.lowGain, profile.midGain, profile.highGain);
+    audioEngine.setEqualizer(profile.lowGain, profile.midGain, profile.highGain, {
+      subBass: profile.subBassGain,
+      presence: profile.presenceGain,
+      reverbWet: profile.reverbWet,
+      presetId: profile.id,
+    });
   };
 
   const handleSelectStation = (station: RadioStation) => {
@@ -482,7 +647,30 @@ export default function App() {
     const audioEl = audioEngine.getAudioElement();
     if (audioEl) {
       audioEl.src = objectUrl;
-      setCustomAudioName(file.name);
+      const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
+      setCustomAudioName(baseName);
+      if (baseName.includes(' - ')) {
+        const parts = baseName.split(' - ');
+        const parsedArtist = parts[0].trim();
+        const parsedTitle = parts.slice(1).join(' - ').trim();
+        setCurrentTrack((prev) => ({
+          ...prev,
+          title: parsedTitle || baseName,
+          artist: parsedArtist || 'Artista Local',
+          album: 'Arquivo Local do Ouvinte',
+          groundingSources: undefined,
+        }));
+      } else {
+        setCurrentTrack((prev) => ({
+          ...prev,
+          title: baseName,
+          artist: 'Áudio do Ouvinte',
+          album: 'Arquivo Local do Ouvinte',
+          groundingSources: undefined,
+        }));
+      }
+      audioEngine.playIgnitionSound();
+      triggerV8Ignition();
       audioEl.play().then(() => setIsPlaying(true));
     }
   };
@@ -579,7 +767,7 @@ export default function App() {
         break;
       }
       case 'SET_EQ_CRUISE': {
-        const p = DRIVE_PROFILES.find((x) => x.id === 'STOCK');
+        const p = DRIVE_PROFILES.find((x) => x.id === 'NORMAL') || DRIVE_PROFILES[0];
         if (p) handleSelectProfile(p);
         break;
       }
@@ -592,7 +780,7 @@ export default function App() {
   };
 
   return (
-    <div className="solar-deep-space min-h-screen w-full flex flex-col items-center justify-center p-2 sm:p-4 pb-20 lg:pb-6 selection:bg-amber-400 selection:text-black relative overflow-x-hidden">
+    <div className="min-h-screen w-full flex flex-col items-center justify-start p-2.5 sm:p-5 pb-20 lg:pb-8 selection:bg-cyan-500 selection:text-black relative overflow-x-hidden">
       {/* Ambient Dynamic Android Stage Backdrop (when enabled) */}
       {showAndroidStage && (
         <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
@@ -608,10 +796,10 @@ export default function App() {
             className="absolute inset-0 transition-all duration-500"
             style={{
               background: isNitro
-                ? 'radial-gradient(circle at 50% 45%, rgba(239,68,68,0.22) 0%, rgba(2,5,13,0.9) 65%, #010308 100%)'
+                ? 'radial-gradient(circle at 50% 25%, rgba(239,68,68,0.22) 0%, rgba(0,8,20,0.88) 70%, #00050d 100%)'
                 : isPlaying
-                ? `radial-gradient(circle at 50% 45%, rgba(245,158,11,${0.1 + telemetry.bass * 0.0016}) 0%, rgba(2,5,13,0.9) 65%, #010308 100%)`
-                : 'radial-gradient(circle at 50% 45%, rgba(0,80,180,0.16) 0%, rgba(2,5,13,0.94) 68%, #010308 100%)',
+                ? `radial-gradient(circle at 50% 25%, rgba(0,240,255,${0.1 + telemetry.bass * 0.0018}) 0%, rgba(0,8,20,0.88) 70%, #00050d 100%)`
+                : 'radial-gradient(circle at 50% 25%, rgba(0,80,180,0.16) 0%, rgba(0,8,20,0.92) 70%, #00050d 100%)',
             }}
           />
         </div>
@@ -625,20 +813,22 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.95 }}
             transition={{ duration: 0.16 }}
-            className="fixed top-4 right-4 z-50 px-3.5 py-2 rounded-xl bg-slate-950/95 border border-amber-400 text-amber-200 font-mono-tech font-black text-xs shadow-[0_0_20px_rgba(251,191,36,0.45)] pointer-events-none"
+            className="fixed top-4 right-4 z-50 px-3.5 py-2 rounded-xl bg-[#00183b]/95 border border-cyan-400 text-cyan-200 font-mono-tech font-black text-xs shadow-[0_0_20px_rgba(0,240,255,0.45)] pointer-events-none"
           >
             {shortcutHud}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* ENTIRE PLAYER UNIFIED INSIDE ONE GIANT METALLIC SUN / PLANET */}
-      <div className="w-full max-w-[1280px] relative z-10 flex items-center justify-center">
+      {/* PLAYER PRINCIPAL */}
+      <div className="w-full max-w-[1160px] relative z-10 flex items-center justify-center">
         <MetallicSunPlayer
           activeTab={solarTab}
           onSelectTab={setSolarTab}
           currentTheme={currentTheme}
           onSelectTheme={handleSelectTheme}
+          layoutMode={layoutMode}
+          onSelectLayout={handleSelectLayout}
           themeHue={themeHue}
           onSelectHue={setThemeHue}
           isPlaying={isPlaying}
@@ -669,13 +859,19 @@ export default function App() {
           onOpenTranscriber={() => setIsTranscriberOpen(true)}
           onOpenExport={() => setIsExportModalOpen(true)}
           onOpenDownloadApp={() => setIsDownloadModalOpen(true)}
+          isSearchingTrackInfo={isSearchingTrackInfo}
+          trackSearchError={trackSearchError}
+          onLookupTrackInfo={() => handleLookupTrackInfo(undefined, true)}
+          ignitionEvent={ignitionEvent}
+          onPlayWithOrigin={(origin) => handlePlay(undefined, origin)}
+          onTogglePlayWithOrigin={(origin) => handleTogglePlay(origin)}
         />
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION DOCK (< lg) */}
       <nav
-        aria-label="Navegação solar rápida"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#030712]/95 backdrop-blur-md border-t border-amber-400/40 shadow-[0_-6px_24px_rgba(0,0,0,0.8)] grid grid-cols-5 items-center px-1"
+        aria-label="Navegação rápida do player"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#000b1d]/95 backdrop-blur-md border-t border-[#0055aa] shadow-[0_-6px_24px_rgba(0,0,0,0.8)] grid grid-cols-5 items-center px-1"
       >
         {[
           { id: 'spectrum' as SolarTabId, label: 'Espectro', icon: Activity },
