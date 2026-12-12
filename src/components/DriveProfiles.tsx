@@ -129,10 +129,10 @@ export const DriveProfiles: React.FC<Props> = ({
                 audioEngine.playTouchSound('switch');
                 onSelectProfile(profile);
               }}
-              className={`py-2 px-2 rounded-lg text-[10px] font-black uppercase font-mono-tech transition-all border cursor-pointer ${
+              className={`min-h-[40px] py-2 px-2 rounded-lg text-[10px] font-black uppercase font-mono-tech transition-all border cursor-pointer ${
                 isSelected
-                  ? `${profile.activeColor} scale-103 font-black`
-                  : `bg-[#001738] ${profile.baseText} ${profile.baseBorder} hover:scale-102 hover:text-white`
+                  ? `${profile.activeColor} scale-[1.03] font-black`
+                  : `bg-[#001738] ${profile.baseText} ${profile.baseBorder} hover:scale-[1.02] hover:text-white`
               }`}
             >
               {profile.label}
@@ -146,7 +146,7 @@ export const DriveProfiles: React.FC<Props> = ({
             audioEngine.playTouchSound('toggle');
             onOpenAiEqualizer();
           }}
-          className="bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-500 hover:from-purple-500 hover:to-cyan-400 text-white py-2 px-2 rounded-lg text-[10px] font-black uppercase font-mono-tech transition-all border border-purple-300 flex items-center justify-center gap-1 shadow-[0_0_15px_rgba(168,85,247,0.5)] hover:scale-103 cursor-pointer"
+          className="min-h-[40px] bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-500 hover:from-purple-500 hover:to-cyan-400 text-white py-2 px-2 rounded-lg text-[10px] font-black uppercase font-mono-tech transition-all border border-purple-300 flex items-center justify-center gap-1 shadow-[0_0_15px_rgba(168,85,247,0.5)] hover:scale-[1.03] cursor-pointer"
         >
           <Sparkles className="w-3 h-3 text-amber-300 animate-spin" />
           <span>AFINAR IA</span>

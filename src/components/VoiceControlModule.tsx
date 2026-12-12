@@ -27,6 +27,8 @@ export const VoiceControlModule: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [browserSupport, setBrowserSupport] = useState(true);
+  const [showManualInput, setShowManualInput] = useState(false);
+  const [manualCommand, setManualCommand] = useState('');
 
   const recognitionRef = useRef<any>(null);
 
@@ -142,12 +144,7 @@ export const VoiceControlModule: React.FC<Props> = ({
   const toggleListening = () => {
     audioEngine.playTouchSound('toggle');
     if (!browserSupport) {
-      const manualCmd = prompt(
-        'Digite o comando de voz (Ex: "tocar música", "aumentar volume", "próxima música", "tocar synthwave"):'
-      );
-      if (manualCmd) {
-        processVoiceCommand(manualCmd);
-      }
+      setShowManualInput((prev) => !prev);
       return;
     }
 
@@ -161,6 +158,7 @@ export const VoiceControlModule: React.FC<Props> = ({
         recognitionRef.current?.start();
       } catch (e) {
         console.warn('Erro ao iniciar reconhecimento:', e);
+        setShowManualInput(true);
       }
     }
   };
@@ -190,12 +188,12 @@ export const VoiceControlModule: React.FC<Props> = ({
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 bg-[#001026]/90 p-2.5 rounded-xl border border-[#004b99] z-20 relative">
         <button
           onClick={toggleListening}
-          className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border transition-all ${
+          className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border transition-all cursor-pointer ${
             isListening
               ? 'bg-red-600 text-white border-red-400 shadow-[0_0_20px_#ff0000] scale-105 animate-pulse'
               : 'btn-lcd-blue shadow-[0_0_15px_rgba(0,240,255,0.4)]'
           }`}
-          title="Clique para falar um comando de voz"
+          title={browserSupport ? 'Clique para falar um comando de voz' : 'Digite um comando para a IA'}
         >
           {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
         </button>
@@ -216,7 +214,9 @@ export const VoiceControlModule: React.FC<Props> = ({
               </span>
             ) : (
               <span className="text-sky-300/80">
-                Toque no microfone para controlar o player sem as mãos
+                {browserSupport
+                  ? 'Toque no microfone para controlar o player sem as mãos'
+                  : 'Toque no ícone para digitar um comando de voz IA'}
               </span>
             )}
           </div>
@@ -228,6 +228,33 @@ export const VoiceControlModule: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      {showManualInput && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (manualCommand.trim()) {
+              processVoiceCommand(manualCommand.trim());
+              setManualCommand('');
+            }
+          }}
+          className="flex gap-1.5 z-20 relative"
+        >
+          <input
+            type="text"
+            value={manualCommand}
+            onChange={(e) => setManualCommand(e.target.value)}
+            placeholder='Digite comando (Ex: "tocar synthwave", "ativar nitro")...'
+            className="flex-1 bg-[#000c1e] border border-cyan-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-sky-400/60 font-mono-tech focus:outline-none focus:border-cyan-300"
+          />
+          <button
+            type="submit"
+            className="btn-lcd-blue px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase cursor-pointer"
+          >
+            ENVIAR
+          </button>
+        </form>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 z-20 relative">
         <div className="flex flex-wrap items-center gap-1.5">

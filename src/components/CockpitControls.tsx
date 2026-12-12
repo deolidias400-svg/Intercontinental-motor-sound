@@ -50,6 +50,9 @@ export const CockpitControls: React.FC<Props> = ({
   const knobRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const dragStartYRef = useRef<number>(0);
+  const dragStartVolRef = useRef<number>(volume);
+
   const toggleMute = () => {
     audioEngine.playTouchSound('toggle');
     if (isMuted) {
@@ -63,24 +66,13 @@ export const CockpitControls: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    let startY = 0;
+    if (!isDragging) return;
 
-    const handleMouseDown = (e: MouseEvent) => {
-      if (knobRef.current && knobRef.current.contains(e.target as Node)) {
-        audioEngine.playTouchSound('tick');
-        startY = e.clientY;
-        setIsDragging(true);
-        e.preventDefault();
-      }
-    };
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging) return;
-      const delta = startY - e.clientY;
-      startY = e.clientY;
-      const newVol = Math.max(0, Math.min(100, Math.round(volume + delta * 0.8)));
+    const handlePointerMove = (e: PointerEvent) => {
+      const delta = dragStartYRef.current - e.clientY;
+      const newVol = Math.max(0, Math.min(100, Math.round(dragStartVolRef.current + delta * 0.7)));
       if (newVol !== volume) {
-        if (Math.abs(newVol - volume) >= 3) {
+        if (Math.abs(newVol - volume) >= 4) {
           audioEngine.playTouchSound('tick');
         }
         onVolumeChange(newVol);
@@ -88,20 +80,35 @@ export const CockpitControls: React.FC<Props> = ({
       }
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
       setIsDragging(false);
     };
 
-    window.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
 
     return () => {
-      window.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, [isDragging, volume, onVolumeChange, isMuted]);
+
+  const handleKnobPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    audioEngine.playTouchSound('tick');
+    dragStartYRef.current = e.clientY;
+    dragStartVolRef.current = volume;
+    setIsDragging(true);
+    e.preventDefault();
+  };
+
+  const stepVolume = (delta: number) => {
+    audioEngine.playTouchSound('tick');
+    const nextVol = Math.max(0, Math.min(100, volume + delta));
+    onVolumeChange(nextVol);
+    if (nextVol > 0 && isMuted) setIsMuted(false);
+  };
 
   const handleRevEngine = () => {
     audioEngine.playTouchSound('heavy');
@@ -145,9 +152,9 @@ export const CockpitControls: React.FC<Props> = ({
                   audioEngine.playTouchSound('switch');
                   onSelectStation(st);
                 }}
-                className={`px-2.5 py-1 rounded text-[9px] font-bold uppercase font-mono-tech transition-all border cursor-pointer ${
+                className={`px-2.5 py-1.5 min-h-[36px] rounded text-[9px] font-bold uppercase font-mono-tech transition-all border cursor-pointer ${
                   currentStation.id === st.id
-                    ? `${activeColor} font-black shadow-[0_0_12px_rgba(255,200,0,0.5)] scale-102`
+                    ? `${activeColor} font-black shadow-[0_0_12px_rgba(255,200,0,0.5)] scale-[1.02]`
                     : 'bg-[#001738] text-sky-300 border-[#003d73] hover:border-amber-400 hover:text-white'
                 }`}
               >
@@ -162,7 +169,7 @@ export const CockpitControls: React.FC<Props> = ({
               fileInputRef.current?.click();
             }}
             title="Carregar arquivo MP3/WAV do computador para rodar no motor do cockpit"
-            className="px-2.5 py-1 rounded text-[9px] font-bold uppercase font-mono-tech bg-gradient-to-r from-purple-950 to-indigo-950 text-purple-300 border border-purple-400/60 hover:text-white flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1.5 min-h-[36px] rounded text-[9px] font-bold uppercase font-mono-tech bg-gradient-to-r from-purple-950 to-indigo-950 text-purple-300 border border-purple-400/60 hover:text-white flex items-center gap-1 cursor-pointer"
           >
             <Upload className="w-3 h-3 text-purple-400" /> ARQUIVO PRÓPRIO
           </button>
@@ -194,12 +201,12 @@ export const CockpitControls: React.FC<Props> = ({
                 onPlay();
               }}
               disabled={isPlaying || isConnecting}
-              className={`py-3.5 px-3 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
+              className={`min-h-[56px] py-3.5 px-3 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
                 isPlaying
                   ? 'bg-emerald-950/20 text-emerald-600/40 border-emerald-900/30 opacity-40 cursor-not-allowed'
                   : isConnecting
                   ? 'bg-emerald-400 text-black border-white shadow-[0_0_35px_#10b981] animate-pulse cursor-wait'
-                  : 'bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-black border-emerald-300 shadow-[0_0_20px_#10b981] hover:scale-102 active:scale-98'
+                  : 'bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-black border-emerald-300 shadow-[0_0_20px_#10b981] hover:scale-[1.02] active:scale-[0.98]'
               }`}
             >
               {isConnecting ? (
@@ -224,10 +231,10 @@ export const CockpitControls: React.FC<Props> = ({
                 onStop();
               }}
               disabled={!isPlaying}
-              className={`py-3.5 px-3 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
+              className={`min-h-[56px] py-3.5 px-3 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
                 !isPlaying
                   ? 'bg-red-950/20 text-rose-800/40 border-red-900/20 opacity-40 cursor-not-allowed'
-                  : 'bg-gradient-to-b from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white border-red-400 shadow-[0_0_25px_#ef4444] hover:scale-102 active:scale-98 animate-pulse'
+                  : 'bg-gradient-to-b from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white border-red-400 shadow-[0_0_25px_#ef4444] hover:scale-[1.02] active:scale-[0.98] animate-pulse'
               }`}
             >
               <Square className="w-5 h-5 fill-current" />
@@ -243,7 +250,7 @@ export const CockpitControls: React.FC<Props> = ({
                 audioEngine.playTouchSound('click');
                 if (onPrevTrack) onPrevTrack();
               }}
-              className="bg-[#001f44] hover:bg-[#002f66] border border-[#0055aa] text-sky-200 hover:text-white py-2 px-2 rounded-lg flex items-center justify-center gap-1 text-[10px] font-mono-tech font-bold cursor-pointer transition-all"
+              className="min-h-[44px] bg-[#001f44] hover:bg-[#002f66] border border-[#0055aa] text-sky-200 hover:text-white py-2 px-2 rounded-lg flex items-center justify-center gap-1 text-[10px] font-mono-tech font-bold cursor-pointer transition-all active:scale-95"
             >
               <SkipBack className="w-3.5 h-3.5" />
               <span>ANTERIOR</span>
@@ -254,7 +261,7 @@ export const CockpitControls: React.FC<Props> = ({
                 audioEngine.playTouchSound('click');
                 if (onNextTrack) onNextTrack();
               }}
-              className="bg-gradient-to-r from-[#002855] to-purple-950 hover:from-[#003875] hover:to-purple-900 border border-purple-500/50 py-2 px-2 rounded-lg flex items-center justify-center gap-1 text-[10px] font-mono-tech font-bold text-white shadow-[0_0_10px_rgba(168,85,247,0.3)] cursor-pointer transition-all"
+              className="min-h-[44px] bg-gradient-to-r from-[#002855] to-purple-950 hover:from-[#003875] hover:to-purple-900 border border-purple-500/50 py-2 px-2 rounded-lg flex items-center justify-center gap-1 text-[10px] font-mono-tech font-bold text-white shadow-[0_0_10px_rgba(168,85,247,0.3)] cursor-pointer transition-all active:scale-95"
             >
               <span>PRÓXIMA</span>
               <SkipForward className="w-3.5 h-3.5 text-purple-300" />
@@ -262,34 +269,57 @@ export const CockpitControls: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* CENTRO: KNOB DE VOLUME GIRATÓRIO MULTICOLORIDO */}
+        {/* CENTRO: KNOB DE VOLUME GIRATÓRIO MULTICOLORIDO + PASSO TOUCH */}
         <div className="col-span-12 sm:col-span-4 flex flex-col items-center justify-center py-2">
-          <div
-            ref={knobRef}
-            title="Arraste para cima/baixo para alterar o volume"
-            className="w-28 h-28 rounded-full relative flex items-center justify-center cursor-ns-resize shadow-[0_10px_25px_rgba(0,0,0,0.9),inset_0_0_20px_rgba(0,100,255,0.4)] border-4 border-[#003d73] select-none"
-            style={{
-              background:
-                'conic-gradient(from -135deg, #10b981 0%, #00f0ff 35%, #f59e0b 70%, #ef4444 95%, #10b981 100%)',
-              transform: `rotate(${knobAngle}deg)`,
-              transition: isDragging ? 'none' : 'transform 0.1s ease-out',
-            }}
-          >
-            <div
-              className="w-16 h-16 rounded-full bg-[#001026] border-2 border-[#0077e6] flex flex-col items-center justify-center shadow-[inset_0_3px_8px_rgba(0,0,0,0.95)]"
-              style={{ transform: `rotate(${-knobAngle}deg)` }}
+          <div className="flex items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => stepVolume(-5)}
+              aria-label="Diminuir volume"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-[#001738] hover:bg-[#00275e] border border-[#004b99] hover:border-cyan-400 text-cyan-300 font-mono-tech font-black text-base flex items-center justify-center cursor-pointer transition-all active:scale-90"
+              title="Diminuir 5%"
             >
-              <span className="text-[7px] text-amber-300 font-black tracking-wider uppercase font-mono-tech">
-                VOLUME
-              </span>
-              <span className={`text-sm font-black font-mono-tech ${volume > 80 ? 'text-rose-400' : volume > 50 ? 'text-amber-300' : 'text-emerald-400'}`}>
-                {volume}%
-              </span>
+              −
+            </button>
+
+            <div
+              ref={knobRef}
+              onPointerDown={handleKnobPointerDown}
+              title="Arraste para cima/baixo para alterar o volume"
+              className="w-26 h-26 sm:w-28 sm:h-28 rounded-full relative flex items-center justify-center cursor-ns-resize shadow-[0_10px_25px_rgba(0,0,0,0.9),inset_0_0_20px_rgba(0,100,255,0.4)] border-4 border-[#003d73] select-none touch-none"
+              style={{
+                background:
+                  'conic-gradient(from -135deg, #10b981 0%, #00f0ff 35%, #f59e0b 70%, #ef4444 95%, #10b981 100%)',
+                transform: `rotate(${knobAngle}deg)`,
+                transition: isDragging ? 'none' : 'transform 0.1s ease-out',
+              }}
+            >
+              <div
+                className="w-16 h-16 rounded-full bg-[#001026] border-2 border-[#0077e6] flex flex-col items-center justify-center shadow-[inset_0_3px_8px_rgba(0,0,0,0.95)]"
+                style={{ transform: `rotate(${-knobAngle}deg)` }}
+              >
+                <span className="text-[7px] text-amber-300 font-black tracking-wider uppercase font-mono-tech">
+                  VOLUME
+                </span>
+                <span className={`text-sm font-black font-mono-tech ${volume > 80 ? 'text-rose-400' : volume > 50 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                  {volume}%
+                </span>
+              </div>
+              <div className="absolute top-1.5 w-1.5 h-3 bg-white rounded-full shadow-[0_0_8px_#ffffff]"></div>
             </div>
-            <div className="absolute top-1.5 w-1.5 h-3 bg-white rounded-full shadow-[0_0_8px_#ffffff]"></div>
+
+            <button
+              type="button"
+              onClick={() => stepVolume(5)}
+              aria-label="Aumentar volume"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-[#001738] hover:bg-[#00275e] border border-[#004b99] hover:border-cyan-400 text-cyan-300 font-mono-tech font-black text-base flex items-center justify-center cursor-pointer transition-all active:scale-90"
+              title="Aumentar 5%"
+            >
+              +
+            </button>
           </div>
-          <span className="text-[8px] text-amber-400/80 font-mono-tech mt-1 tracking-wider uppercase font-bold">
-            GIRE O KNOB DE POTÊNCIA
+          <span className="text-[8px] text-amber-400/80 font-mono-tech mt-1.5 tracking-wider uppercase font-bold">
+            ARRASTE O KNOB OU USE − / +
           </span>
         </div>
 
@@ -319,9 +349,9 @@ export const CockpitControls: React.FC<Props> = ({
               }
               onToggleNitro();
             }}
-            className={`py-3.5 px-2 rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`py-3.5 px-2 min-h-[56px] rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
               isNitro
-                ? 'bg-gradient-to-r from-amber-500 via-orange-600 to-rose-600 text-white border-amber-300 shadow-[0_0_30px_#ff0055] animate-pulse scale-103'
+                ? 'bg-gradient-to-r from-amber-500 via-orange-600 to-rose-600 text-white border-amber-300 shadow-[0_0_30px_#ff0055] animate-pulse scale-[1.03]'
                 : 'bg-[#1a0f00] text-amber-400 border-amber-500/50 hover:bg-[#2b1800] hover:border-amber-400'
             }`}
           >
@@ -333,7 +363,7 @@ export const CockpitControls: React.FC<Props> = ({
           {/* Quick V8 Rev Button (Amber Glow) */}
           <button
             onClick={handleRevEngine}
-            className="col-span-2 py-2 px-3 rounded-lg bg-gradient-to-r from-[#001738] via-[#1a1100] to-[#001738] hover:from-[#00224d] hover:to-[#2e1d00] text-amber-300 border border-amber-500/40 flex items-center justify-center gap-2 text-[10px] font-black uppercase font-mono-tech transition-all cursor-pointer shadow-[0_0_10px_rgba(245,158,11,0.2)]"
+            className="col-span-2 min-h-[44px] py-2 px-3 rounded-lg bg-gradient-to-r from-[#001738] via-[#1a1100] to-[#001738] hover:from-[#00224d] hover:to-[#2e1d00] text-amber-300 border border-amber-500/40 flex items-center justify-center gap-2 text-[10px] font-black uppercase font-mono-tech transition-all cursor-pointer shadow-[0_0_10px_rgba(245,158,11,0.2)] active:scale-[0.98]"
           >
             <Zap className="w-3.5 h-3.5 text-amber-400 animate-pulse" /> ACELERAR MOTOR V8 (REV SOUND)
           </button>
@@ -345,12 +375,12 @@ export const CockpitControls: React.FC<Props> = ({
                 audioEngine.playTouchSound('switch');
                 onOpenDownloadApp();
               }}
-              className="col-span-2 py-2.5 px-3 rounded-lg bg-gradient-to-r from-cyan-950 via-[#002b66] to-blue-950 hover:from-cyan-900 hover:to-blue-900 text-cyan-300 hover:text-white border border-cyan-400/60 flex items-center justify-center gap-2 text-[10px] font-black uppercase font-mono-tech transition-all cursor-pointer shadow-[0_0_15px_rgba(0,240,255,0.25)] hover:scale-102 group"
+              className="col-span-2 min-h-[44px] py-2.5 px-3 rounded-lg bg-gradient-to-r from-cyan-950 via-[#002b66] to-blue-950 hover:from-cyan-900 hover:to-blue-900 text-cyan-300 hover:text-white border border-cyan-400/60 flex items-center justify-center gap-2 text-[10px] font-black uppercase font-mono-tech transition-all cursor-pointer shadow-[0_0_15px_rgba(0,240,255,0.25)] hover:scale-[1.02] group"
               title="Baixar aplicativo oficial no seu smartphone ou computador"
             >
               <Download className="w-3.5 h-3.5 text-cyan-300 group-hover:translate-y-0.5 transition-transform animate-bounce" />
               <span>BAIXAR APLICATIVO OFICIAL (CELULAR OU PC)</span>
-              <span className="px-1.5 py-0.2 rounded text-[8px] bg-cyan-400 text-black font-black">
+              <span className="px-1.5 py-0.5 rounded text-[8px] bg-cyan-400 text-black font-black">
                 PWA
               </span>
             </button>

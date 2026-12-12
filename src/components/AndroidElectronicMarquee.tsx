@@ -85,16 +85,16 @@ export const AndroidElectronicMarquee: React.FC<Props> = ({
       {/* Outer Chassis */}
       <div className="rounded-2xl bg-gradient-to-b from-[#111927] via-[#090d15] to-[#04060a] border-2 border-[#1e324d] shadow-[0_10px_30px_rgba(0,0,0,0.8),inset_0_1px_1px_rgba(255,255,255,0.15)] p-2 sm:p-2.5 relative overflow-hidden">
         {/* Top Control Bezel Strip */}
-        <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#1c2e47] text-[9px] font-mono-tech text-sky-400/90 px-1">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981] animate-ping" />
-            <span className="font-black tracking-widest uppercase text-white flex items-center gap-1">
-              [ LETREIRO ELETRÔNICO DIGITAL • TRANSMISSÃO AO VIVO ]
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#1c2e47] text-[9px] font-mono-tech text-sky-400/90 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981] animate-ping shrink-0" />
+            <span className="font-black tracking-widest uppercase text-white flex items-center gap-1 truncate">
+              [ LETREIRO ELETRÔNICO • AO VIVO ]
             </span>
           </div>
 
           {/* Quick interactive controls for the Marquee */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Color switcher: all maintain black letters */}
             <div className="flex items-center gap-1 bg-black/60 p-0.5 rounded border border-[#1e324d]">
               <button
@@ -148,19 +148,26 @@ export const AndroidElectronicMarquee: React.FC<Props> = ({
           {/* ANDROID AVATAR / ROBÔ APRESENTADORA */}
           <div
             onClick={() => setIsPhotoModalOpen(true)}
-            className="flex items-center gap-2.5 bg-[#00142e] border-2 border-cyan-400/60 hover:border-cyan-300 p-1.5 pr-3 rounded-xl shadow-[0_0_20px_rgba(0,240,255,0.25)] cursor-pointer group shrink-0 transition-all hover:scale-102"
+            className={`flex items-center gap-2.5 bg-[#00142e] border-2 p-1.5 pr-3 rounded-xl cursor-pointer group shrink-0 transition-all hover:scale-[1.02] w-full sm:w-auto justify-between sm:justify-start ${
+              isNitro
+                ? 'border-amber-400 shadow-[0_0_24px_rgba(255,190,10,0.45)]'
+                : isPlaying
+                ? 'border-cyan-300 shadow-[0_0_24px_rgba(0,240,255,0.4)]'
+                : 'border-cyan-400/60 shadow-[0_0_20px_rgba(0,240,255,0.25)]'
+            }`}
             title="Clique para ver a foto completa da Android e ouvir sua voz!"
           >
-            {/* Glowing Avatar Portrait */}
-            <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-lg overflow-hidden border-2 border-cyan-300 shadow-md">
-              <img
-                src={androidImg}
-                alt="Robô Android Futurista - Locutora Intercontinental"
-                className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-300"
-              />
-              {/* Online indicator ping */}
-              <div className="absolute top-1 right-1 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_6px_#00f0ff] animate-ping" />
-            </div>
+            {/* Glowing Avatar Portrait with music groove motion */}
+            <div className="flex items-center gap-2.5">
+              <div className={`relative w-12 h-12 sm:w-14 sm:h-14 rounded-lg overflow-hidden border-2 border-cyan-300 shadow-md ${isPlaying ? 'animate-android-groove' : ''}`}>
+                <img
+                  src={androidImg}
+                  alt="Robô Android Futurista - Locutora Intercontinental"
+                  className="w-full h-full object-cover object-top group-hover:scale-110 transition-transform duration-300"
+                />
+                {/* Online indicator ping */}
+                <div className="absolute top-1 right-1 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_6px_#00f0ff] animate-ping" />
+              </div>
 
             {/* Info Badge */}
             <div className="flex flex-col text-left">
@@ -173,6 +180,7 @@ export const AndroidElectronicMarquee: React.FC<Props> = ({
               <span className="text-[7.5px] font-mono-tech text-cyan-300/80 mt-0.5">
                 INTERCONTINENTAL FM
               </span>
+            </div>
             </div>
 
             {/* Voice greet button */}
@@ -253,14 +261,14 @@ export const AndroidElectronicMarquee: React.FC<Props> = ({
             </div>
 
             {/* Big High-Res Image of the Android */}
-            <div className="w-64 h-64 sm:w-72 sm:h-72 rounded-2xl overflow-hidden border-3 border-cyan-300 shadow-[0_0_30px_rgba(0,240,255,0.5)] relative my-1">
+            <div className={`w-64 h-64 sm:w-72 sm:h-72 rounded-2xl overflow-hidden border-2 border-cyan-300 shadow-[0_0_30px_rgba(0,240,255,0.5)] relative my-1 ${isPlaying ? 'animate-android-groove' : ''}`}>
               <img
                 src={androidImg}
                 alt="Andróide futurista"
                 className="w-full h-full object-cover object-top"
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/40 to-transparent p-2 text-white font-mono-tech text-[10px] font-bold">
-                TRANSGRESSÃO VOCAL V8
+                TRANSGRESSÃO VOCAL V8 • {isPlaying ? 'CURTINDO A MÚSICA 🎵' : 'MODO STANDBY'}
               </div>
             </div>
 
@@ -278,7 +286,7 @@ export const AndroidElectronicMarquee: React.FC<Props> = ({
             {/* Action button to speak */}
             <button
               onClick={handleAndroidVoiceGreet}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black font-mono-tech text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_15px_#00f0ff] cursor-pointer transition-all active:scale-98"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black font-mono-tech text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_15px_#00f0ff] cursor-pointer transition-all active:scale-[0.98]"
             >
               <Volume2 className="w-4 h-4 text-black" />
               OUVIR A VOZ DA ANDRÓIDE AO VIVO

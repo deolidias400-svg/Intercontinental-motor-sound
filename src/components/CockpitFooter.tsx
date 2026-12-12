@@ -45,7 +45,7 @@ export const CockpitFooter: React.FC<Props> = ({ currentHue, onSelectHue }) => {
           </span>
           <span className="text-[9px] text-sky-300">HUE: {currentHue}°</span>
         </div>
-        <div className="grid grid-cols-6 sm:grid-cols-9 md:grid-cols-18 gap-1.5 z-20 relative">
+        <div className="grid grid-cols-6 sm:grid-cols-9 lg:grid-cols-[repeat(18,minmax(0,1fr))] gap-1.5 z-20 relative">
           {Array.from({ length: 18 }, (_, i) => {
             const hueVal = (i + 1) * 20;
             const isSelected = currentHue === hueVal;
@@ -57,7 +57,7 @@ export const CockpitFooter: React.FC<Props> = ({ currentHue, onSelectHue }) => {
                   audioEngine.playCockpitBeep(900 + i * 20);
                   onSelectHue(hueVal);
                 }}
-                className={`py-1.5 px-1 rounded text-[9px] font-mono-tech font-bold transition-all border ${
+                className={`min-h-[34px] py-1.5 px-1 rounded text-[9px] font-mono-tech font-bold transition-all border cursor-pointer ${
                   isSelected
                     ? 'bg-cyan-400 text-black border-white shadow-[0_0_8px_#00f0ff] font-black scale-105'
                     : 'bg-[#001738] text-sky-300 border-[#003d73] hover:border-cyan-400 hover:text-white'
@@ -82,7 +82,7 @@ export const CockpitFooter: React.FC<Props> = ({ currentHue, onSelectHue }) => {
             href={link.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-lcd-blue py-2.5 px-2 rounded-xl text-center text-[10px] font-mono-tech font-bold border transition-all flex items-center justify-center gap-1.5 hover:scale-102 active:scale-98 shadow-md"
+            className="btn-lcd-blue min-h-[42px] py-2.5 px-2 rounded-xl text-center text-[10px] font-mono-tech font-bold border transition-all flex items-center justify-center gap-1.5 hover:scale-[1.02] active:scale-[0.98] shadow-md"
           >
             <span>{link.name}</span>
             <ExternalLink className="w-3 h-3 opacity-70" />

@@ -1,9 +1,4 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { CockpitTheme, RadioStation, EQProfile, TelemetryData } from './types';
 import { Track, UserPreferences } from './types/smartAudio';
 import { RADIO_STATIONS } from './data/radioStations';
@@ -15,34 +10,42 @@ import {
   savePreferences,
 } from './utils/recommendationEngine';
 
-import { CockpitHeader } from './components/CockpitHeader';
-import { TelemetryGauges } from './components/TelemetryGauges';
-import { AudioVisualizer } from './components/AudioVisualizer';
-import { CockpitControls } from './components/CockpitControls';
-import { DriveProfiles } from './components/DriveProfiles';
-import { MusicChatbotRobot } from './components/MusicChatbotRobot';
 import { AiEqualizerModal } from './components/AiEqualizerModal';
-import { CockpitFooter } from './components/CockpitFooter';
-import { VoiceControlModule } from './components/VoiceControlModule';
-import { NowPlayingCard } from './components/NowPlayingCard';
 import { AudioTranscriberModal } from './components/AudioTranscriberModal';
 import { ExportSessionModal } from './components/ExportSessionModal';
 import { AppDownloadModal } from './components/AppDownloadModal';
-import { GreenLcdTripComputer } from './components/GreenLcdTripComputer';
-import { AndroidElectronicMarquee } from './components/AndroidElectronicMarquee';
+import { MetallicSunPlayer, SolarTabId } from './components/MetallicSunPlayer';
+import androidImg from './assets/images/android_presenter_1791154832821.jpg';
 
-import { Sparkles, Radio, Music, Cpu } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Gauge,
+  ListMusic,
+  Radio,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 
 export default function App() {
   // Theme state
   const [currentTheme, setCurrentTheme] = useState<CockpitTheme>('default');
   const [themeHue, setThemeHue] = useState<number>(0);
 
+  // Active solar core tab & ambient Android stage
+  const [solarTab, setSolarTab] = useState<SolarTabId>('spectrum');
+  const [showAndroidStage, setShowAndroidStage] = useState<boolean>(() => {
+    const saved = localStorage.getItem('cockpit-android-stage');
+    return saved !== 'false';
+  });
+  const [shortcutHud, setShortcutHud] = useState<string | null>(null);
+  const shortcutTimeoutRef = useRef<number | null>(null);
+
   // Playback & Audio state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [isNitro, setIsNitro] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(80);
+  const lastNonZeroVolumeRef = useRef<number>(80);
   const [currentStation, setCurrentStation] = useState<RadioStation>(RADIO_STATIONS[0]);
   const [currentProfile, setCurrentProfile] = useState<EQProfile>(DRIVE_PROFILES[0]);
   const [customAudioName, setCustomAudioName] = useState<string | null>(null);
@@ -73,6 +76,20 @@ export default function App() {
     hp: 100,
     isNitro: false,
   });
+
+  const showShortcutToast = useCallback((label: string) => {
+    setShortcutHud(label);
+    if (shortcutTimeoutRef.current) window.clearTimeout(shortcutTimeoutRef.current);
+    shortcutTimeoutRef.current = window.setTimeout(() => {
+      setShortcutHud(null);
+    }, 1400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (shortcutTimeoutRef.current) window.clearTimeout(shortcutTimeoutRef.current);
+    };
+  }, []);
 
   // Restore saved theme on initial mount
   useEffect(() => {
@@ -128,7 +145,6 @@ export default function App() {
       if (!target) return;
 
       const text = target.textContent?.toLowerCase() || '';
-      // Avoid overlapping with special sounds
       if (
         text.includes('ignição') ||
         text.includes('stop ■') ||
@@ -158,42 +174,38 @@ export default function App() {
     localStorage.setItem('cockpit-theme', theme);
   };
 
-  // Telemetry loop with Web Audio Analyser
+  const handleToggleAndroidStage = () => {
+    setShowAndroidStage((prev) => {
+      const next = !prev;
+      localStorage.setItem('cockpit-android-stage', String(next));
+      return next;
+    });
+  };
+
+  // Throttled telemetry loop (~12.5fps) so React never blocks 60fps Canvas spectrum analyzers
   useEffect(() => {
-    let animId: number;
+    if (!isPlaying) {
+      setTelemetry({
+        bass: 0,
+        mid: 0,
+        high: 0,
+        psi: 0,
+        rpm: 0,
+        speed: 0,
+        hp: isNitro ? 140 : 100,
+        isNitro,
+      });
+      return;
+    }
 
     const updateTelemetry = () => {
-      animId = requestAnimationFrame(updateTelemetry);
-
-      if (!isPlaying) {
-        setTelemetry((prev) => ({
-          ...prev,
-          bass: 0,
-          mid: 0,
-          high: 0,
-          psi: 0,
-          rpm: 0,
-          speed: 0,
-          hp: isNitro ? 140 : 100,
+      const { bass: calcBass, mid: calcMid, high: calcHigh } =
+        audioEngine.getLiveBandMetrics(
+          true,
+          currentTrack.bpm || 128,
           isNitro,
-        }));
-        return;
-      }
-
-      const freqData = audioEngine.getFrequencyData();
-      if (freqData.length === 0) return;
-
-      let bSum = 0;
-      let mSum = 0;
-      let hSum = 0;
-
-      for (let i = 0; i < 18; i++) bSum += freqData[i] || 0;
-      for (let i = 18; i < 55; i++) mSum += freqData[i] || 0;
-      for (let i = 55; i < 95; i++) hSum += freqData[i] || 0;
-
-      const calcBass = Math.min(100, Math.round((bSum / 18 / 255) * 100));
-      const calcMid = Math.min(100, Math.round((mSum / 37 / 255) * 100));
-      const calcHigh = Math.min(100, Math.round((hSum / 40 / 255) * 100));
+          volume
+        );
 
       const calcRpm = Math.min(
         8800,
@@ -226,9 +238,10 @@ export default function App() {
     };
 
     updateTelemetry();
+    const intervalId = window.setInterval(updateTelemetry, 80);
 
-    return () => cancelAnimationFrame(animId);
-  }, [isPlaying, isNitro, currentProfile]);
+    return () => window.clearInterval(intervalId);
+  }, [isPlaying, isNitro, currentProfile, currentTrack.bpm, volume]);
 
   // Pre-aquecer a conexão do streaming para que o botão de ignição toque instantaneamente
   useEffect(() => {
@@ -247,8 +260,37 @@ export default function App() {
     };
   }, [currentStation.url]);
 
+  const recordPlayInHistory = useCallback((track: Track) => {
+    const playTimestamp = new Date().toISOString();
+
+    setUserPreferences((prev) => {
+      const newGenres = { ...prev.favoriteGenres };
+      newGenres[track.genre] = (newGenres[track.genre] || 0) + 1;
+
+      const newMoods = { ...prev.favoriteMoods };
+      newMoods[track.mood] = (newMoods[track.mood] || 0) + 1;
+
+      const newActs = { ...prev.favoriteActivities };
+      newActs[track.activity] = (newActs[track.activity] || 0) + 1;
+
+      const updated: UserPreferences = {
+        ...prev,
+        playedHistory: [
+          ...prev.playedHistory.slice(-40),
+          { trackId: track.id, playedAt: playTimestamp, completed: true },
+        ],
+        favoriteGenres: newGenres,
+        favoriteMoods: newMoods,
+        favoriteActivities: newActs,
+      };
+
+      savePreferences(updated);
+      return updated;
+    });
+  }, []);
+
   // Audio Playback Handlers - Ignição Instantânea
-  const handlePlay = (trackToPlay?: Track) => {
+  const handlePlay = useCallback((trackToPlay?: Track) => {
     audioEngine.init();
     const audioEl = audioEngine.getAudioElement();
     if (!audioEl) return;
@@ -257,6 +299,7 @@ export default function App() {
 
     const targetTrack = trackToPlay || currentTrack;
     if (trackToPlay) {
+      setCustomAudioName(null);
       setCurrentTrack(trackToPlay);
       if (audioEl.src !== trackToPlay.url) {
         audioEl.src = trackToPlay.url;
@@ -298,40 +341,122 @@ export default function App() {
       setIsConnecting(false);
       recordPlayInHistory(targetTrack);
     }
-  };
+  }, [currentTrack, currentStation.url, volume, currentProfile, isNitro, recordPlayInHistory]);
 
-  const handleStop = () => {
+  const handleStop = useCallback(() => {
     const audioEl = audioEngine.getAudioElement();
     if (audioEl) {
       audioEl.pause();
     }
     setIsPlaying(false);
     setIsConnecting(false);
-  };
+  }, []);
 
-  const handleNextTrack = () => {
+  const handleTogglePlay = useCallback(() => {
+    if (isPlaying) {
+      audioEngine.playEngineShutdownSound();
+      handleStop();
+    } else {
+      audioEngine.playIgnitionSound();
+      handlePlay();
+    }
+  }, [isPlaying, handlePlay, handleStop]);
+
+  const handleNextTrack = useCallback(() => {
     const curIdx = TRACK_CATALOG.findIndex((t) => t.id === currentTrack.id);
     const nextTrack = TRACK_CATALOG[(curIdx + 1) % TRACK_CATALOG.length];
     handlePlay(nextTrack);
-  };
+  }, [currentTrack.id, handlePlay]);
 
-  const handlePrevTrack = () => {
+  const handlePrevTrack = useCallback(() => {
     const curIdx = TRACK_CATALOG.findIndex((t) => t.id === currentTrack.id);
     const prevIdx = (curIdx - 1 + TRACK_CATALOG.length) % TRACK_CATALOG.length;
     const prevTrack = TRACK_CATALOG[prevIdx];
     handlePlay(prevTrack);
-  };
+  }, [currentTrack.id, handlePlay]);
 
-  const handleVolumeChange = (newVol: number) => {
-    setVolume(newVol);
-    audioEngine.setVolume(newVol / 100);
-  };
+  const handleVolumeChange = useCallback((newVol: number) => {
+    const clamped = Math.max(0, Math.min(100, newVol));
+    if (clamped > 0) lastNonZeroVolumeRef.current = clamped;
+    setVolume(clamped);
+    audioEngine.setVolume(clamped / 100);
+  }, []);
 
-  const handleToggleNitro = () => {
-    const nextNitro = !isNitro;
-    setIsNitro(nextNitro);
-    audioEngine.setNitro(nextNitro);
-  };
+  const handleToggleNitro = useCallback(() => {
+    setIsNitro((prev) => {
+      const nextNitro = !prev;
+      audioEngine.setNitro(nextNitro);
+      return nextNitro;
+    });
+  }, []);
+
+  // Global keyboard shortcuts (Space, Arrows, N, M)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleTogglePlay();
+        showShortcutToast(isPlaying ? '■ MOTOR DESLIGADO (ESPAÇO)' : '▶ IGNIÇÃO ACIONADA (ESPAÇO)');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNextTrack();
+        showShortcutToast('⏭ PRÓXIMA FAIXA (→)');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePrevTrack();
+        showShortcutToast('⏮ FAIXA ANTERIOR (←)');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const nextVol = Math.min(100, volume + 5);
+        handleVolumeChange(nextVol);
+        showShortcutToast(`🔊 VOLUME ${nextVol}% (↑)`);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextVol = Math.max(0, volume - 5);
+        handleVolumeChange(nextVol);
+        showShortcutToast(`🔉 VOLUME ${nextVol}% (↓)`);
+      } else if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        if (!isNitro) audioEngine.playNitroBlast();
+        handleToggleNitro();
+        showShortcutToast(!isNitro ? '🔥 NITRO STAGE 2 ATIVADO (N)' : '❄️ NITRO DESATIVADO (N)');
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        if (volume > 0) {
+          handleVolumeChange(0);
+          showShortcutToast('🔇 ÁUDIO MUTADO (M)');
+        } else {
+          const restored = lastNonZeroVolumeRef.current || 80;
+          handleVolumeChange(restored);
+          showShortcutToast(`🔊 ÁUDIO RESTAURADO ${restored}% (M)`);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    handleTogglePlay,
+    handleNextTrack,
+    handlePrevTrack,
+    handleVolumeChange,
+    handleToggleNitro,
+    showShortcutToast,
+    isPlaying,
+    isNitro,
+    volume,
+  ]);
 
   const handleSelectProfile = (profile: EQProfile) => {
     setCurrentProfile(profile);
@@ -362,35 +487,6 @@ export default function App() {
     }
   };
 
-  const recordPlayInHistory = (track: Track) => {
-    const playTimestamp = new Date().toISOString();
-
-    setUserPreferences((prev) => {
-      const newGenres = { ...prev.favoriteGenres };
-      newGenres[track.genre] = (newGenres[track.genre] || 0) + 1;
-
-      const newMoods = { ...prev.favoriteMoods };
-      newMoods[track.mood] = (newMoods[track.mood] || 0) + 1;
-
-      const newActs = { ...prev.favoriteActivities };
-      newActs[track.activity] = (newActs[track.activity] || 0) + 1;
-
-      const updated: UserPreferences = {
-        ...prev,
-        playedHistory: [
-          ...prev.playedHistory.slice(-40),
-          { trackId: track.id, playedAt: playTimestamp, completed: true },
-        ],
-        favoriteGenres: newGenres,
-        favoriteMoods: newMoods,
-        favoriteActivities: newActs,
-      };
-
-      savePreferences(updated);
-      return updated;
-    });
-  };
-
   const handleLikeTrack = (trackId: string) => {
     audioEngine.playTouchSound('toggle');
     setUserPreferences((prev) => {
@@ -417,36 +513,6 @@ export default function App() {
       savePreferences(updated);
       return updated;
     });
-  };
-
-  const handleDislikeTrack = (trackId: string) => {
-    audioEngine.playTouchSound('click');
-    setUserPreferences((prev) => {
-      const newDisliked = [...prev.dislikedTrackIds.filter((id) => id !== trackId), trackId];
-      const newLiked = prev.likedTrackIds.filter((id) => id !== trackId);
-
-      const updated: UserPreferences = {
-        ...prev,
-        likedTrackIds: newLiked,
-        dislikedTrackIds: newDisliked,
-      };
-
-      savePreferences(updated);
-      return updated;
-    });
-  };
-
-  const handleSkipTrack = (trackId: string) => {
-    audioEngine.playTouchSound('click');
-    setUserPreferences((prev) => {
-      const updated: UserPreferences = {
-        ...prev,
-        skippedTrackIds: [...prev.skippedTrackIds.slice(-20), trackId],
-      };
-      savePreferences(updated);
-      return updated;
-    });
-    handleNextTrack();
   };
 
   const handleExecuteVoiceAction = (action: string, payload?: any) => {
@@ -526,160 +592,126 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-start p-3 sm:p-5 selection:bg-cyan-500 selection:text-black">
-      <div className="max-w-[1380px] w-full flex flex-col gap-4">
-        {/* 1. TOPO: MASTER BLUE LCD CONTROLLER & STATUS */}
-        <CockpitHeader
+    <div className="solar-deep-space min-h-screen w-full flex flex-col items-center justify-center p-2 sm:p-4 pb-20 lg:pb-6 selection:bg-amber-400 selection:text-black relative overflow-x-hidden">
+      {/* Ambient Dynamic Android Stage Backdrop (when enabled) */}
+      {showAndroidStage && (
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+          <img
+            src={androidImg}
+            alt=""
+            aria-hidden="true"
+            className={`w-full h-full object-cover object-top transition-opacity duration-700 ${
+              isPlaying ? 'opacity-[0.14] animate-android-stage' : 'opacity-[0.07]'
+            }`}
+          />
+          <div
+            className="absolute inset-0 transition-all duration-500"
+            style={{
+              background: isNitro
+                ? 'radial-gradient(circle at 50% 45%, rgba(239,68,68,0.22) 0%, rgba(2,5,13,0.9) 65%, #010308 100%)'
+                : isPlaying
+                ? `radial-gradient(circle at 50% 45%, rgba(245,158,11,${0.1 + telemetry.bass * 0.0016}) 0%, rgba(2,5,13,0.9) 65%, #010308 100%)`
+                : 'radial-gradient(circle at 50% 45%, rgba(0,80,180,0.16) 0%, rgba(2,5,13,0.94) 68%, #010308 100%)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Shortcut HUD Feedback Toast */}
+      <AnimatePresence>
+        {shortcutHud && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.95 }}
+            transition={{ duration: 0.16 }}
+            className="fixed top-4 right-4 z-50 px-3.5 py-2 rounded-xl bg-slate-950/95 border border-amber-400 text-amber-200 font-mono-tech font-black text-xs shadow-[0_0_20px_rgba(251,191,36,0.45)] pointer-events-none"
+          >
+            {shortcutHud}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ENTIRE PLAYER UNIFIED INSIDE ONE GIANT METALLIC SUN / PLANET */}
+      <div className="w-full max-w-[1280px] relative z-10 flex items-center justify-center">
+        <MetallicSunPlayer
+          activeTab={solarTab}
+          onSelectTab={setSolarTab}
           currentTheme={currentTheme}
           onSelectTheme={handleSelectTheme}
+          themeHue={themeHue}
+          onSelectHue={setThemeHue}
           isPlaying={isPlaying}
+          isConnecting={isConnecting}
           isNitro={isNitro}
+          volume={volume}
+          telemetry={telemetry}
           currentTrack={currentTrack}
+          currentStation={currentStation}
+          currentProfile={currentProfile}
+          customAudioName={customAudioName}
+          userPreferences={userPreferences}
+          showAndroidStage={showAndroidStage}
+          onToggleAndroidStage={handleToggleAndroidStage}
+          onTogglePlay={handleTogglePlay}
+          onPlay={handlePlay}
+          onStop={handleStop}
+          onNextTrack={handleNextTrack}
+          onPrevTrack={handlePrevTrack}
+          onVolumeChange={handleVolumeChange}
+          onToggleNitro={handleToggleNitro}
+          onSelectStation={handleSelectStation}
+          onCustomAudioFile={handleCustomAudioFile}
+          onSelectProfile={handleSelectProfile}
+          onLikeTrack={handleLikeTrack}
+          onExecuteVoiceAction={handleExecuteVoiceAction}
+          onOpenAiEqualizer={() => setIsAiModalOpen(true)}
           onOpenTranscriber={() => setIsTranscriberOpen(true)}
           onOpenExport={() => setIsExportModalOpen(true)}
           onOpenDownloadApp={() => setIsDownloadModalOpen(true)}
         />
-
-        {/* 2. PAINEL LCD RETRO DE FUNDO VERDE CLARO (DATA, HORA, TEMPERATURA E INFOS DO PLAYER) */}
-        <GreenLcdTripComputer
-          currentTheme={currentTheme}
-          isPlaying={isPlaying}
-          isNitro={isNitro}
-          volume={volume}
-          currentProfile={currentProfile}
-          currentTrack={currentTrack}
-          stationName={currentStation.name}
-          bitrate={currentTrack.bitrate || '320 KBPS'}
-        />
-
-        {/* 3. LETREIRO ELETRÔNICO COM LETRAS PRETAS DA ESQUERDA PARA A DIREITA & IMAGEM DA ANDRÓIDE */}
-        <AndroidElectronicMarquee
-          isPlaying={isPlaying}
-          isNitro={isNitro}
-        />
-
-        {/* 4. GRAND BLUE LCD MASTER CASING */}
-        <div className="blue-lcd-casing p-4 sm:p-6 flex flex-col gap-5">
-          {/* TOP THREE-COLUMN MATRIX GRID */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* COLUNA ESQUERDA: TELEMETRIA EM BLUE LCD (3 COLUNAS) */}
-            <div className="lg:col-span-3 flex flex-col gap-4">
-              <TelemetryGauges telemetry={telemetry} isPlaying={isPlaying} />
-            </div>
-
-            {/* COLUNA CENTRAL: DISPLAY ESTAÇÃO, NOW PLAYING, VISUALIZADOR, CONTROLES & VOZ (5 COLUNAS) */}
-            <div className="lg:col-span-5 flex flex-col gap-4">
-              {/* DISPLAY DA MARCA DA ESTAÇÃO EM BLUE LCD */}
-              <div className="blue-lcd-screen text-center py-3 p-4">
-                <div className="flex justify-between items-center lcd-header-badge z-20 relative mb-1">
-                  <span>[ LCD-DISPLAY: INTERCONTINENTAL MOTOR SOUND V8.5 ]</span>
-                  <span className="flex items-center gap-1 text-cyan-300">
-                    <Sparkles className="w-3 h-3 text-amber-300 animate-spin" />
-                    <span className="text-amber-300 font-bold">AI MATRIX</span>
-                  </span>
-                </div>
-
-                <div className="text-[10px] tracking-[0.5em] text-amber-400 font-black uppercase mb-0.5 font-mono-tech z-20 relative">
-                  HIGH-SPEED AUTOMOTIVE WEB PLAYER
-                </div>
-                <h1 className="text-3xl sm:text-4xl font-black tracking-tighter lcd-text-cyan italic transition-all duration-300 font-display z-20 relative">
-                  INTERCONTINENTAL
-                </h1>
-                <div className="text-base sm:text-lg font-bold tracking-[0.25em] text-white font-mono-tech mt-0.5 italic flex items-center justify-center gap-2 z-20 relative">
-                  <span className="lcd-text-white">MOTOR SOUND</span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-gradient-to-r from-red-600 via-amber-500 to-cyan-500 text-black font-black shadow-[0_0_10px_#ffea00]">
-                    HQ STEREO
-                  </span>
-                </div>
-              </div>
-
-              {/* DETALHES COMPLETOS DA MÚSICA QUE ESTÁ TOCANDO (NOME, ARTISTA, ÁLBUM, GÊNERO, BITRATE, PROGRESSO) */}
-              <NowPlayingCard
-                currentTrack={currentTrack}
-                isPlaying={isPlaying}
-                isNitro={isNitro}
-                isLiked={userPreferences.likedTrackIds.includes(currentTrack.id)}
-                onToggleLike={() => handleLikeTrack(currentTrack.id)}
-                onOpenExport={() => setIsExportModalOpen(true)}
-                customAudioName={customAudioName}
-                onAskCopilotAboutTrack={(track) => {
-                  handleExecuteVoiceAction('PLAY_SEARCH', { query: `${track.title} ${track.artist}` });
-                }}
-              />
-
-              {/* ESPECTROGRAMA ÓPTICO DINÂMICO MULTI-MODO NO BLUE LCD */}
-              <AudioVisualizer
-                isPlaying={isPlaying}
-                isNitro={isNitro}
-                themeHue={themeHue}
-              />
-
-              {/* CONTROLES DE PISTA COM PREV/NEXT, LIKE E KNOB DE POTÊNCIA NO BLUE LCD */}
-              <CockpitControls
-                isPlaying={isPlaying}
-                onPlay={() => handlePlay()}
-                onStop={handleStop}
-                onNextTrack={handleNextTrack}
-                onPrevTrack={handlePrevTrack}
-                volume={volume}
-                onVolumeChange={handleVolumeChange}
-                isNitro={isNitro}
-                onToggleNitro={handleToggleNitro}
-                currentStation={currentStation}
-                onSelectStation={handleSelectStation}
-                onCustomAudioFile={handleCustomAudioFile}
-                currentTrack={currentTrack}
-                isLiked={userPreferences.likedTrackIds.includes(currentTrack.id)}
-                onToggleLike={() => handleLikeTrack(currentTrack.id)}
-                onOpenDownloadApp={() => setIsDownloadModalOpen(true)}
-                isConnecting={isConnecting}
-              />
-
-              {/* MÓDULO DE CONTROLE POR VOZ COM IA NO BLUE LCD */}
-              <VoiceControlModule
-                isPlaying={isPlaying}
-                volume={volume}
-                isNitro={isNitro}
-                currentTrackTitle={`${currentTrack.title} - ${currentTrack.artist}`}
-                onExecuteAction={handleExecuteVoiceAction}
-                onOpenTranscriber={() => setIsTranscriberOpen(true)}
-              />
-
-              {/* PERFIS DE PILOTAGEM ACÚSTICA & AFINADOR POR IA NO BLUE LCD */}
-              <DriveProfiles
-                currentProfile={currentProfile}
-                onSelectProfile={handleSelectProfile}
-                onOpenAiEqualizer={() => setIsAiModalOpen(true)}
-              />
-            </div>
-
-            {/* COLUNA DIREITA: NOVO CHATBOT INTELIGENTE DE MÚSICA COM ROBÔ I-CON (4 COLUNAS) */}
-            <div className="lg:col-span-4 flex flex-col gap-4">
-              <MusicChatbotRobot
-                telemetry={telemetry}
-                isPlaying={isPlaying}
-                isNitro={isNitro}
-                onExecuteAction={handleExecuteVoiceAction}
-                currentTrack={currentTrack}
-              />
-            </div>
-          </div>
-
-          {/* RODAPÉ: COLORIMETRIA DE TURBINA, LINKS & MARQUEE NO BLUE LCD */}
-          <div className="w-full">
-            <CockpitFooter
-              currentHue={themeHue}
-              onSelectHue={setThemeHue}
-            />
-          </div>
-        </div>
       </div>
+
+      {/* MOBILE BOTTOM NAVIGATION DOCK (< lg) */}
+      <nav
+        aria-label="Navegação solar rápida"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#030712]/95 backdrop-blur-md border-t border-amber-400/40 shadow-[0_-6px_24px_rgba(0,0,0,0.8)] grid grid-cols-5 items-center px-1"
+      >
+        {[
+          { id: 'spectrum' as SolarTabId, label: 'Espectro', icon: Activity },
+          { id: 'controls' as SolarTabId, label: 'Rádio', icon: Radio },
+          { id: 'telemetry' as SolarTabId, label: 'Motor', icon: Gauge },
+          { id: 'catalog' as SolarTabId, label: 'Faixas', icon: ListMusic },
+          { id: 'copilot' as SolarTabId, label: 'Robô IA', icon: Bot },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = solarTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                audioEngine.playTouchSound('switch');
+                setSolarTab(tab.id);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 font-mono-tech transition-colors cursor-pointer ${
+                active ? 'text-amber-300 font-black' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="text-[9px] uppercase tracking-tight">{tab.label}</span>
+              {active && <span className="w-4 h-0.5 rounded-full bg-amber-300 shadow-[0_0_6px_#fbbf24]" />}
+            </button>
+          );
+        })}
+      </nav>
 
       {/* AI SMART EQUALIZER MODAL EM BLUE LCD */}
       <AiEqualizerModal
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
-        onApplyProfile={(newProfile, hue, commentary) => {
+        onApplyProfile={(newProfile, hue) => {
           handleSelectProfile(newProfile);
           if (hue !== undefined) setThemeHue(hue);
           setIsAiModalOpen(false);

@@ -101,14 +101,28 @@ body {
   font-family: 'Share Tech Mono', 'Orbitron', monospace;
   color: #cbebff;
   min-height: 100vh;
+  overflow-x: hidden;
 }
 
 .font-mono-tech {
   font-family: 'Share Tech Mono', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .font-display {
   font-family: 'Orbitron', sans-serif;
+}
+
+.brazil-strip {
+  background: linear-gradient(90deg, #009c3b 0%, #ffdf00 35%, #002776 68%, #00f0ff 100%);
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 /* --- BLUE LCD COMPONENT CASING & SCREENS --- */
@@ -471,4 +485,158 @@ body {
 
 .robot-eye-blink {
   animation: blinkEyes 4.5s infinite;
+}
+
+/* GPU-accelerated Mini Equalizer Bars */
+@keyframes eqBarBounce {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.animate-eq-bar {
+  transform-origin: bottom;
+  animation: eqBarBounce 0.65s ease-in-out infinite;
+}
+
+/* Subtle Android Music Groove Motion */
+@keyframes androidGroove {
+  0%, 100% { transform: translateY(0px) scale(1.01) rotate(-0.6deg); }
+  50% { transform: translateY(-4px) scale(1.04) rotate(0.6deg); }
+}
+
+.animate-android-groove {
+  animation: androidGroove 2.4s ease-in-out infinite;
+}
+
+@keyframes androidStageBreathe {
+  0%, 100% { transform: scale(1.02) translateY(0px); }
+  50% { transform: scale(1.06) translateY(-6px); }
+}
+
+.animate-android-stage {
+  animation: androidStageBreathe 6s ease-in-out infinite;
+}
+
+/* --- METALLIC PLANET & SATELLITE ORBITAL SYSTEM --- */
+.orbital-cosmos-chamber {
+  background:
+    radial-gradient(circle at 50% 44%, rgba(0, 115, 230, 0.18) 0%, rgba(4, 15, 36, 0.94) 48%, #01040b 100%),
+    radial-gradient(1px 1px at 14% 22%, rgba(255, 255, 255, 0.55) 100%, transparent),
+    radial-gradient(1px 1px at 84% 18%, rgba(165, 243, 252, 0.55) 100%, transparent),
+    radial-gradient(1.5px 1.5px at 26% 78%, rgba(255, 255, 255, 0.45) 100%, transparent),
+    radial-gradient(1px 1px at 78% 82%, rgba(56, 189, 248, 0.5) 100%, transparent);
+  background-color: #01050e;
+}
+
+.metallic-planet-sphere {
+  background:
+    radial-gradient(circle at 28% 24%, rgba(255, 255, 255, 0.85) 0%, rgba(226, 232, 240, 0.42) 14%, rgba(100, 116, 139, 0.25) 34%, rgba(15, 23, 42, 0.92) 68%, #020617 100%),
+    linear-gradient(135deg, #cbd5e1 0%, #475569 38%, #0f172a 75%, #020617 100%);
+  box-shadow:
+    inset 8px 10px 26px rgba(255, 255, 255, 0.45),
+    inset -18px -22px 38px rgba(0, 0, 0, 0.92),
+    inset 0 0 36px rgba(0, 240, 255, 0.28),
+    0 18px 50px rgba(0, 0, 0, 0.9);
+}
+
+.metallic-planet-sphere-nitro {
+  background:
+    radial-gradient(circle at 28% 24%, rgba(255, 245, 210, 0.88) 0%, rgba(251, 146, 60, 0.45) 16%, rgba(127, 29, 29, 0.35) 38%, rgba(24, 6, 8, 0.94) 70%, #090102 100%),
+    linear-gradient(135deg, #fed7aa 0%, #991b1b 42%, #1f0507 78%, #080102 100%);
+  box-shadow:
+    inset 8px 10px 26px rgba(255, 220, 180, 0.5),
+    inset -18px -22px 38px rgba(0, 0, 0, 0.94),
+    inset 0 0 42px rgba(255, 68, 34, 0.45),
+    0 18px 55px rgba(220, 38, 38, 0.35);
+}
+
+.metallic-brushed-bands {
+  background: repeating-linear-gradient(
+    -18deg,
+    rgba(255, 255, 255, 0.04) 0px,
+    rgba(255, 255, 255, 0.04) 2px,
+    rgba(0, 0, 0, 0.08) 2px,
+    rgba(0, 0, 0, 0.08) 5px
+  );
+}
+
+.metallic-satellite-sphere {
+  box-shadow:
+    inset 4px 5px 10px rgba(255, 255, 255, 0.55),
+    inset -7px -9px 14px rgba(0, 0, 0, 0.9),
+    0 8px 20px rgba(0, 0, 0, 0.85);
+}
+
+@keyframes orbitSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-orbit-slow {
+  animation: orbitSpinSlow 24s linear infinite;
+}
+
+.animate-orbit-reverse {
+  animation: orbitSpinSlow 18s linear infinite reverse;
+}
+
+/* --- GIANT METALLIC SUN / PLANET ALL-IN-ONE SPHERE --- */
+.solar-deep-space {
+  background:
+    radial-gradient(circle at 50% 48%, rgba(245, 158, 11, 0.14) 0%, rgba(14, 42, 86, 0.28) 38%, #02050d 72%, #000206 100%),
+    radial-gradient(1.5px 1.5px at 12% 18%, rgba(255, 255, 255, 0.65) 100%, transparent),
+    radial-gradient(1px 1px at 88% 14%, rgba(253, 224, 71, 0.7) 100%, transparent),
+    radial-gradient(1.5px 1.5px at 22% 84%, rgba(125, 211, 252, 0.6) 100%, transparent),
+    radial-gradient(1px 1px at 84% 80%, rgba(255, 255, 255, 0.55) 100%, transparent),
+    radial-gradient(1px 1px at 50% 8%, rgba(255, 255, 255, 0.5) 100%, transparent);
+  background-color: #010308;
+}
+
+.metallic-sun-sphere {
+  background:
+    radial-gradient(circle at 30% 22%, rgba(255, 252, 230, 0.75) 0%, rgba(251, 191, 36, 0.34) 16%, rgba(148, 163, 184, 0.22) 34%, rgba(15, 30, 62, 0.92) 66%, #030917 100%),
+    linear-gradient(140deg, #fef3c7 0%, #94a3b8 24%, #1e293b 58%, #020617 100%);
+  box-shadow:
+    inset 16px 20px 55px rgba(255, 244, 196, 0.42),
+    inset -28px -32px 70px rgba(0, 0, 0, 0.95),
+    inset 0 0 80px rgba(245, 158, 11, 0.28),
+    0 0 90px rgba(245, 158, 11, 0.32),
+    0 0 150px rgba(0, 210, 255, 0.18),
+    0 35px 90px rgba(0, 0, 0, 0.95);
+}
+
+.metallic-sun-sphere-nitro {
+  background:
+    radial-gradient(circle at 30% 22%, rgba(255, 240, 200, 0.85) 0%, rgba(251, 113, 133, 0.42) 18%, rgba(153, 27, 27, 0.45) 42%, rgba(28, 4, 6, 0.95) 70%, #080102 100%),
+    linear-gradient(140deg, #fed7aa 0%, #ef4444 30%, #450a0a 65%, #090102 100%);
+  box-shadow:
+    inset 16px 20px 55px rgba(255, 215, 160, 0.5),
+    inset -28px -32px 70px rgba(0, 0, 0, 0.95),
+    inset 0 0 90px rgba(255, 68, 34, 0.5),
+    0 0 110px rgba(239, 68, 68, 0.5),
+    0 0 180px rgba(245, 158, 11, 0.25),
+    0 35px 90px rgba(0, 0, 0, 0.95);
+}
+
+.solar-inner-chamber {
+  background: radial-gradient(circle at 50% 25%, rgba(12, 26, 56, 0.86) 0%, rgba(4, 11, 26, 0.92) 70%, rgba(2, 6, 16, 0.96) 100%);
+  backdrop-filter: blur(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee-ltr,
+  .animate-marquee-ltr-slow,
+  .animate-marquee-ltr-fast,
+  .animate-marquee,
+  .robot-floating,
+  .robot-core-pulse,
+  .robot-dancing,
+  .robot-eye-blink,
+  .animate-eq-bar,
+  .animate-android-groove,
+  .animate-android-stage,
+  .animate-orbit-slow,
+  .animate-orbit-reverse {
+    animation: none !important;
+  }
 }

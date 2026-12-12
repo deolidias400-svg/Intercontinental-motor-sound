@@ -30,9 +30,11 @@ class AudioEngine {
     this.audio.preload = 'auto';
 
     this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 256;
-    // Faster, responsive spectrum analyzer smoothing for razor-sharp beat sync
-    this.analyser.smoothingTimeConstant = 0.45;
+    this.analyser.fftSize = 1024;
+    // Ultra-snappy smoothing for 60fps razor-sharp spectrum analyzer response
+    this.analyser.smoothingTimeConstant = 0.18;
+    this.analyser.minDecibels = -88;
+    this.analyser.maxDecibels = -10;
     this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
     this.timeDomainArray = new Uint8Array(this.analyser.frequencyBinCount);
 
@@ -119,16 +121,129 @@ class AudioEngine {
     return this.analyser;
   }
 
+  private emptyUint8 = new Uint8Array(0);
+  private spectrumWorkBuffer = new Float32Array(128);
+
   public getFrequencyData(): Uint8Array {
-    if (!this.analyser || !this.dataArray) return new Uint8Array(0);
+    if (!this.analyser || !this.dataArray) return this.emptyUint8;
     this.analyser.getByteFrequencyData(this.dataArray);
     return this.dataArray;
   }
 
   public getTimeDomainData(): Uint8Array {
-    if (!this.analyser || !this.timeDomainArray) return new Uint8Array(0);
+    if (!this.analyser || !this.timeDomainArray) return this.emptyUint8;
     this.analyser.getByteTimeDomainData(this.timeDomainArray);
     return this.timeDomainArray;
+  }
+
+  /**
+   * Returns 0..1 normalized spectrum bands at 60fps without heap allocations.
+   * Uses live Web Audio FFT whenever CORS/local source yields non-zero signal,
+   * and seamlessly falls back to a BPM-locked multi-harmonic model if a remote
+   * radio stream blocks FFT pixel/byte inspection via CORS.
+   */
+  public getSpectrumBands(
+    outBands: Float32Array,
+    bandCount: number,
+    isPlaying: boolean,
+    bpm: number = 128,
+    isNitro: boolean = false,
+    volume: number = 80
+  ): boolean {
+    if (!isPlaying) {
+      for (let i = 0; i < bandCount; i++) outBands[i] *= 0.82;
+      return false;
+    }
+
+    const freqData = this.getFrequencyData();
+    let maxEnergy = 0;
+    const len = freqData.length;
+    if (len > 0) {
+      // Sample across spectrum to detect real signal quickly
+      for (let i = 0; i < len; i += 4) {
+        if (freqData[i] > maxEnergy) maxEnergy = freqData[i];
+      }
+    }
+
+    if (maxEnergy > 2 && len > 0) {
+      // Real Web Audio FFT path with logarithmic frequency mapping
+      const usableBins = Math.floor(len * 0.68);
+      for (let i = 0; i < bandCount; i++) {
+        const t0 = i / bandCount;
+        const t1 = (i + 1) / bandCount;
+        const startBin = Math.floor(Math.pow(t0, 1.85) * usableBins);
+        const endBin = Math.max(startBin + 1, Math.floor(Math.pow(t1, 1.85) * usableBins));
+        let sum = 0;
+        let peak = 0;
+        let count = 0;
+        for (let b = startBin; b < endBin && b < len; b++) {
+          const v = freqData[b];
+          sum += v;
+          if (v > peak) peak = v;
+          count++;
+        }
+        const avg = count > 0 ? (sum / count) * 0.55 + peak * 0.45 : 0;
+        const tilt = i < bandCount * 0.25 ? 1.12 : i > bandCount * 0.72 ? 1.18 : 1.04;
+        const target = Math.min(1, (avg / 255) * tilt * (isNitro ? 1.18 : 1.0));
+        // Instant attack, crisp fast decay
+        outBands[i] = target > outBands[i] ? target : outBands[i] * 0.78 + target * 0.22;
+      }
+      return true;
+    }
+
+    // BPM-locked organic spectral synthesis when remote stream blocks CORS FFT
+    const now = performance.now() * 0.001;
+    const beatHz = Math.max(1.2, bpm / 60);
+    const beatPhase = (now * beatHz) % 1;
+    const kickEnv = Math.exp(-beatPhase * 6.5);
+    const snarePhase = ((now * beatHz * 0.5 + 0.5) % 1);
+    const snareEnv = Math.exp(-snarePhase * 8.0);
+    const hihatEnv = Math.exp(-((now * beatHz * 2) % 1) * 11.0);
+    const volScale = Math.max(0.25, Math.min(1.15, (volume / 100) * (isNitro ? 1.22 : 1.0)));
+
+    for (let i = 0; i < bandCount; i++) {
+      const ratio = i / Math.max(1, bandCount - 1);
+      const subWeight = Math.exp(-Math.pow(ratio / 0.22, 2));
+      const midWeight = Math.exp(-Math.pow((ratio - 0.45) / 0.24, 2));
+      const highWeight = Math.exp(-Math.pow((ratio - 0.85) / 0.25, 2));
+
+      const harmonicRipple =
+        0.5 +
+        0.3 * Math.sin(now * 9.5 + i * 0.65) +
+        0.2 * Math.cos(now * 16.2 - i * 1.1);
+
+      const raw =
+        (subWeight * (0.28 + kickEnv * 0.72) +
+          midWeight * (0.2 + snareEnv * 0.48 + harmonicRipple * 0.34) +
+          highWeight * (0.14 + hihatEnv * 0.55 + harmonicRipple * 0.3)) *
+        volScale;
+
+      const target = Math.max(0.06, Math.min(1, raw));
+      outBands[i] = target > outBands[i] ? target : outBands[i] * 0.76 + target * 0.24;
+    }
+    return false;
+  }
+
+  public getLiveBandMetrics(
+    isPlaying: boolean,
+    bpm: number = 128,
+    isNitro: boolean = false,
+    volume: number = 80
+  ): { bass: number; mid: number; high: number } {
+    if (!isPlaying) return { bass: 0, mid: 0, high: 0 };
+    const count = 24;
+    this.getSpectrumBands(this.spectrumWorkBuffer, count, isPlaying, bpm, isNitro, volume);
+    let b = 0;
+    let m = 0;
+    let h = 0;
+    for (let i = 0; i < 8; i++) b += this.spectrumWorkBuffer[i];
+    for (let i = 8; i < 16; i++) m += this.spectrumWorkBuffer[i];
+    for (let i = 16; i < 24; i++) h += this.spectrumWorkBuffer[i];
+    return {
+      bass: Math.min(100, Math.round((b / 8) * 100)),
+      mid: Math.min(100, Math.round((m / 8) * 100)),
+      high: Math.min(100, Math.round((h / 8) * 100)),
+    };
   }
 
   public setVolume(val: number) {

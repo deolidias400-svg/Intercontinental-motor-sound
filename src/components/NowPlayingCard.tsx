@@ -26,6 +26,7 @@ interface Props {
   isNitro: boolean;
   isLiked?: boolean;
   onToggleLike?: () => void;
+  onTogglePlay?: () => void;
   onAskCopilotAboutTrack?: (track: Track) => void;
   onOpenExport?: () => void;
   customAudioName?: string | null;
@@ -38,6 +39,7 @@ export const NowPlayingCard: React.FC<Props> = ({
   isNitro,
   isLiked,
   onToggleLike,
+  onTogglePlay,
   onAskCopilotAboutTrack,
   onOpenExport,
   customAudioName,
@@ -156,23 +158,44 @@ export const NowPlayingCard: React.FC<Props> = ({
   const effectiveDuration = duration > 0 ? duration : (currentTrack.duration || 180);
   const progressPercent = Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100));
 
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+  const [isScrubbing, setIsScrubbing] = useState(false);
+
+  const seekFromClientX = (clientX: number) => {
     if (!progressBarRef.current) return;
     const rect = progressBarRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
+    const clickX = clientX - rect.left;
     const ratio = Math.max(0, Math.min(1, clickX / rect.width));
     const newTime = ratio * effectiveDuration;
     setCurrentTime(newTime);
     audioEngine.seek(newTime);
+    return ratio * 100;
+  };
+
+  const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsScrubbing(true);
+    seekFromClientX(e.clientX);
     audioEngine.playTouchSound('tick');
   };
 
-  const handleProgressMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleProgressPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!progressBarRef.current) return;
     const rect = progressBarRef.current.getBoundingClientRect();
     const hoverX = e.clientX - rect.left;
     const ratio = Math.max(0, Math.min(1, hoverX / rect.width));
     setHoverPosition(ratio * 100);
+    if (isScrubbing) {
+      seekFromClientX(e.clientX);
+    }
+  };
+
+  const handleProgressPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isScrubbing) {
+      setIsScrubbing(false);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
   };
 
   const formatSeconds = (sec: number) => {
@@ -292,8 +315,21 @@ export const NowPlayingCard: React.FC<Props> = ({
       {/* Main Now Playing Body */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center relative z-20">
         {/* Left: Animated Vinyl Disc & Album Art */}
-        <div className="md:col-span-4 flex items-center justify-center">
-          <div className="relative group cursor-pointer" onClick={() => setShowTrivia(!showTrivia)}>
+        <div className="md:col-span-4 flex items-center justify-center py-1">
+          <button
+            type="button"
+            className="relative group cursor-pointer focus:outline-none mr-5 md:mr-3"
+            onClick={() => {
+              audioEngine.playTouchSound('switch');
+              if (onTogglePlay) {
+                onTogglePlay();
+              } else {
+                setShowTrivia(!showTrivia);
+              }
+            }}
+            title={onTogglePlay ? (isPlaying ? 'Clique para pausar' : 'Clique para tocar') : 'Ver curiosidades'}
+            aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
+          >
             {/* Spinning Vinyl Record behind the sleeve */}
             <div
               className={`w-28 h-28 sm:w-32 sm:h-32 rounded-full border-4 border-gray-900 bg-radial from-gray-950 via-zinc-900 to-black absolute -right-6 top-1 shadow-2xl flex items-center justify-center transition-all ${
@@ -301,12 +337,12 @@ export const NowPlayingCard: React.FC<Props> = ({
               }`}
               style={{
                 animationDuration: `${Math.max(1.8, 60 / (currentTrack.bpm || 120))}s`,
-                boxShadow: isPlaying ? `0 0 15px ${trackColor}44` : 'none',
+                boxShadow: isPlaying ? `0 0 18px ${trackColor}55` : 'none',
               }}
             >
               {/* Vinyl Grooves */}
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border border-zinc-700/40 border-dashed flex items-center justify-center">
-                <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-full border border-zinc-600/30 flex items-center justify-center">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border border-zinc-600/30 flex items-center justify-center">
                   {/* Vinyl Center Label */}
                   <div
                     className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-[7px] font-mono-tech font-black text-white text-center shadow-inner"
@@ -320,7 +356,7 @@ export const NowPlayingCard: React.FC<Props> = ({
 
             {/* Album Cover Art Sleeve */}
             <div
-              className="w-28 h-28 sm:w-32 sm:h-32 rounded-xl relative z-10 flex flex-col justify-between p-2.5 overflow-hidden shadow-2xl border-2 transition-transform group-hover:scale-103"
+              className="w-28 h-28 sm:w-32 sm:h-32 rounded-xl relative z-10 flex flex-col justify-between p-2.5 overflow-hidden shadow-2xl border-2 transition-transform group-hover:scale-[1.03] group-active:scale-[0.97]"
               style={{
                 background: `linear-gradient(135deg, #001738 0%, #002e66 50%, #000c1e 100%)`,
                 borderColor: trackColor,
@@ -338,7 +374,7 @@ export const NowPlayingCard: React.FC<Props> = ({
               {/* Center icon / stylized artwork */}
               <div className="flex flex-col items-center justify-center my-auto">
                 <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center shadow-lg"
+                  className="w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-transform group-hover:scale-110"
                   style={{ background: trackColor, color: '#000000' }}
                 >
                   <Music2 className="w-5 h-5 font-black" />
@@ -348,21 +384,22 @@ export const NowPlayingCard: React.FC<Props> = ({
                 </span>
               </div>
 
-              {/* Bottom audio wave simulation bars */}
-              <div className="flex items-end justify-center gap-1 h-3">
+              {/* Bottom GPU-animated audio wave bars */}
+              <div className="flex items-end justify-center gap-1 h-3.5">
                 {Array.from({ length: 9 }).map((_, i) => (
                   <div
                     key={i}
-                    className="w-1 rounded-full transition-all duration-150"
+                    className={`w-1 h-full rounded-full ${isPlaying ? 'animate-eq-bar' : 'scale-y-25 opacity-60'}`}
                     style={{
-                      height: isPlaying ? `${Math.max(20, Math.sin((i + Date.now() / 200)) * 50 + 50)}%` : '25%',
                       backgroundColor: trackColor,
+                      animationDelay: `${(i % 5) * 0.11}s`,
+                      animationDuration: `${0.45 + (i % 3) * 0.15}s`,
                     }}
                   />
                 ))}
               </div>
             </div>
-          </div>
+          </button>
         </div>
 
         {/* Center/Right: Song Info, Artist, Album, Badges & Progress */}
@@ -447,14 +484,16 @@ export const NowPlayingCard: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Linha/Barra de Progresso Interativa com Glow e Playhead Knob */}
+                {/* Linha/Barra de Progresso Interativa com Pointer Scrubbing */}
                 <div
                   ref={progressBarRef}
-                  onClick={handleSeek}
-                  onMouseMove={handleProgressMouseMove}
-                  onMouseLeave={() => setHoverPosition(null)}
-                  className="w-full h-3 bg-[#000814] rounded-full p-0.5 border border-[#004b99] hover:border-cyan-400 relative cursor-pointer shadow-inner overflow-hidden flex items-center transition-colors"
-                  title="Clique na barra para navegar pela música"
+                  onPointerDown={handleProgressPointerDown}
+                  onPointerMove={handleProgressPointerMove}
+                  onPointerUp={handleProgressPointerUp}
+                  onPointerCancel={handleProgressPointerUp}
+                  onPointerLeave={() => setHoverPosition(null)}
+                  className="w-full h-4 sm:h-3.5 bg-[#000814] rounded-full p-0.5 border border-[#004b99] hover:border-cyan-400 relative cursor-pointer shadow-inner overflow-hidden flex items-center transition-colors touch-none"
+                  title="Clique ou arraste na barra para navegar pela música"
                 >
                   {/* Subtle track background grid markings */}
                   <div className="absolute inset-0 flex justify-between px-1 pointer-events-none opacity-20">
@@ -465,7 +504,7 @@ export const NowPlayingCard: React.FC<Props> = ({
 
                   {/* Preenchimento Dinâmico da Barra com Gradiente e Brilho */}
                   <div
-                    className="h-full rounded-full transition-all duration-150 relative"
+                    className="h-full rounded-full transition-all duration-100 relative"
                     style={{
                       width: `${progressPercent}%`,
                       background: `linear-gradient(90deg, #0055d4 0%, #00f0ff 65%, ${trackColor} 100%)`,
@@ -501,13 +540,13 @@ export const NowPlayingCard: React.FC<Props> = ({
             </div>
 
             {/* OUVINTE CURTINDO A RÁDIO: CORAÇÃO PULSANTE & CHUVA DE CONFETES */}
-            <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
               <button
                 onClick={handleHeartClick}
-                className={`relative px-4 py-2.5 rounded-xl border flex items-center gap-2.5 font-mono-tech font-bold text-xs uppercase transition-all duration-200 cursor-pointer select-none group ${
+                className={`relative px-3.5 py-2.5 min-h-[44px] rounded-xl border flex items-center gap-2.5 font-mono-tech font-bold text-xs uppercase transition-all duration-200 cursor-pointer select-none group ${
                   isHeartPulsing || isLiked
                     ? 'bg-gradient-to-r from-rose-600 via-pink-600 to-red-600 text-white border-rose-300 shadow-[0_0_30px_#ff0055] scale-105'
-                    : 'bg-[#001738] text-rose-300 border-rose-500/40 hover:border-rose-400 hover:text-white hover:bg-rose-950/40 shadow-[0_0_12px_rgba(255,0,85,0.25)] hover:scale-103'
+                    : 'bg-[#001738] text-rose-300 border-rose-500/40 hover:border-rose-400 hover:text-white hover:bg-rose-950/40 shadow-[0_0_12px_rgba(255,0,85,0.25)] hover:scale-[1.03]'
                 }`}
                 title="Clique aqui se você está gostando da rádio!"
               >
@@ -517,8 +556,8 @@ export const NowPlayingCard: React.FC<Props> = ({
                 )}
                 
                 <Heart
-                  className={`w-6 h-6 transition-transform duration-300 fill-current ${
-                    isHeartPulsing ? 'scale-135 text-white animate-bounce drop-shadow-[0_0_10px_#ffffff]' : 'text-rose-400 group-hover:scale-115'
+                  className={`w-5 h-5 transition-transform duration-300 fill-current ${
+                    isHeartPulsing ? 'scale-[1.35] text-white animate-bounce drop-shadow-[0_0_10px_#ffffff]' : 'text-rose-400 group-hover:scale-[1.15]'
                   }`}
                 />
                 
@@ -537,7 +576,7 @@ export const NowPlayingCard: React.FC<Props> = ({
                   audioEngine.playTouchSound('click');
                   handleCopyInfo();
                 }}
-                className="p-2.5 rounded-xl border bg-[#001738] text-sky-300 border-[#003d73] hover:text-cyan-300 hover:border-cyan-400 transition-all cursor-pointer"
+                className="min-w-[44px] min-h-[44px] p-2.5 rounded-xl border bg-[#001738] text-sky-300 border-[#003d73] hover:text-cyan-300 hover:border-cyan-400 transition-all cursor-pointer flex items-center justify-center"
                 title="Copiar dados da música para compartilhar"
               >
                 {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
@@ -548,7 +587,7 @@ export const NowPlayingCard: React.FC<Props> = ({
                   audioEngine.playTouchSound('toggle');
                   setShowTrivia(!showTrivia);
                 }}
-                className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                className={`min-w-[44px] min-h-[44px] p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-center ${
                   showTrivia
                     ? 'bg-cyan-500/30 text-cyan-300 border-cyan-400 shadow-[0_0_10px_#00f0ff]'
                     : 'bg-[#001738] text-sky-300 border-[#003d73] hover:text-cyan-300'
@@ -564,7 +603,7 @@ export const NowPlayingCard: React.FC<Props> = ({
                     audioEngine.playTouchSound('click');
                     onOpenExport();
                   }}
-                  className="p-2.5 rounded-xl border bg-gradient-to-r from-amber-500/20 via-cyan-500/20 to-emerald-500/20 hover:from-amber-500/30 hover:to-emerald-500/30 text-cyan-300 border-cyan-400/60 hover:border-cyan-300 hover:text-white shadow-[0_0_12px_rgba(0,240,255,0.3)] transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
+                  className="min-h-[44px] p-2.5 rounded-xl border bg-gradient-to-r from-amber-500/20 via-cyan-500/20 to-emerald-500/20 hover:from-amber-500/30 hover:to-emerald-500/30 text-cyan-300 border-cyan-400/60 hover:border-cyan-300 hover:text-white shadow-[0_0_12px_rgba(0,240,255,0.3)] transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
                   title="Exportar metadados da faixa e log de sessão em JSON para análise externa"
                 >
                   <FileJson className="w-4 h-4 text-amber-300" />
@@ -587,7 +626,7 @@ export const NowPlayingCard: React.FC<Props> = ({
           {showLoveToast && (
             <div
               onClick={() => setShowLoveToast(false)}
-              className="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 text-white font-mono-tech font-black text-xs sm:text-sm shadow-[0_0_30px_rgba(255,0,85,0.85)] border border-white/80 flex items-center gap-2.5 animate-in fade-in zoom-in-95 duration-150 cursor-pointer select-none transition-all hover:scale-102"
+              className="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 text-white font-mono-tech font-black text-xs sm:text-sm shadow-[0_0_30px_rgba(255,0,85,0.85)] border border-white/80 flex items-center gap-2.5 animate-in fade-in zoom-in-95 duration-150 cursor-pointer select-none transition-all hover:scale-[1.02]"
               title="Clique para fechar imediatamente"
             >
               <Heart className="w-4 h-4 fill-white text-white animate-ping" />
@@ -603,7 +642,7 @@ export const NowPlayingCard: React.FC<Props> = ({
           />
 
           {/* Quick Musical Info Strip (BPM & Musical Key) */}
-          <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#000c1e]/90 border border-[#003366] text-[10px] font-mono-tech">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#000c1e]/90 border border-[#003366] text-[10px] font-mono-tech">
             <div className="flex items-center gap-2">
               <span className="text-sky-400/80 flex items-center gap-1 text-[9px]">
                 <Gauge className="w-3 h-3 text-amber-400" /> ANDAMENTO:
@@ -617,30 +656,6 @@ export const NowPlayingCard: React.FC<Props> = ({
             <div className="hidden sm:flex items-center gap-2 border-l border-[#002e5c] pl-3">
               <span className="text-sky-400/80 text-[9px]">CANAL:</span>
               <span className="font-bold text-emerald-400">Stereo 2.0 HD</span>
-            </div>
-          </div>
-
-          {/* Interactive Live Progress Bar */}
-          <div className="flex flex-col gap-1 mt-1">
-            <div className="flex justify-between items-center text-[10px] font-mono-tech">
-              <span className="text-cyan-300 font-bold flex items-center gap-1">
-                <Clock className="w-3 h-3 text-sky-400" /> {formatSeconds(currentTime)}
-              </span>
-              <span className="text-sky-400/70 font-mono-tech">
-                DURAÇÃO TOTAL: <strong className="text-white">{formatSeconds(currentTrack.duration || 180)}</strong>
-              </span>
-            </div>
-
-            {/* Glowing Progress Track */}
-            <div className="w-full h-2 rounded-full bg-[#000e24] border border-[#003d73] p-0.5 relative overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${isPlaying ? progressPercent : 0}%`,
-                  background: `linear-gradient(90deg, #00f0ff, ${trackColor}, #ffffff)`,
-                  boxShadow: `0 0 10px ${trackColor}`,
-                }}
-              />
             </div>
           </div>
 

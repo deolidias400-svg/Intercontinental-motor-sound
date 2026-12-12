@@ -83,6 +83,9 @@ export const TelemetryGauges: React.FC<Props> = ({ telemetry, isPlaying }) => {
   };
 
   const bestLapMs = laps.length > 0 ? Math.min(...laps.map((l) => l.splitMs)) : null;
+  const topThreeLaps = [...laps]
+    .sort((a, b) => a.splitMs - b.splitMs)
+    .slice(0, 3);
 
   const rpmRotation = (rpm / 9000) * 180 - 90;
   const speedRotation = (speed / 360) * 180 - 90;
@@ -415,7 +418,7 @@ export const TelemetryGauges: React.FC<Props> = ({ telemetry, isPlaying }) => {
             {/* START / STOP BUTTON */}
             <button
               onClick={handleStartStop}
-              className={`px-2 py-2 rounded-lg font-mono-tech font-black text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md active:scale-95 ${
+              className={`min-h-[40px] px-2 py-2 rounded-lg font-mono-tech font-black text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md active:scale-95 ${
                 isLapTimerRunning
                   ? isNitro
                     ? 'bg-red-600 hover:bg-red-500 text-white border border-red-400 shadow-[0_0_12px_#ef4444]'
@@ -443,7 +446,7 @@ export const TelemetryGauges: React.FC<Props> = ({ telemetry, isPlaying }) => {
             <button
               onClick={handleLap}
               disabled={lapElapsedMs === 0}
-              className={`px-2 py-2 rounded-lg font-mono-tech font-bold text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
+              className={`min-h-[40px] px-2 py-2 rounded-lg font-mono-tech font-bold text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
                 lapElapsedMs > 0
                   ? isNitro
                     ? 'bg-red-950/80 hover:bg-red-900 text-red-200 border-red-600/70 hover:border-red-400'
@@ -460,7 +463,7 @@ export const TelemetryGauges: React.FC<Props> = ({ telemetry, isPlaying }) => {
             <button
               onClick={handleReset}
               disabled={lapElapsedMs === 0 && !isLapTimerRunning}
-              className={`px-2 py-2 rounded-lg font-mono-tech font-bold text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
+              className={`min-h-[40px] px-2 py-2 rounded-lg font-mono-tech font-bold text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
                 lapElapsedMs > 0 || isLapTimerRunning
                   ? 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border-zinc-700 hover:border-zinc-500'
                   : 'bg-[#001026] text-gray-600 border-gray-800 cursor-not-allowed opacity-50'
@@ -472,9 +475,37 @@ export const TelemetryGauges: React.FC<Props> = ({ telemetry, isPlaying }) => {
             </button>
           </div>
 
+          {/* Top 3 Fastest Laps Leaderboard */}
+          {topThreeLaps.length > 0 && (
+            <div className={`mt-1 pt-2 border-t ${isNitro ? 'border-red-900/60' : 'border-[#003875]'} flex flex-col gap-1`}>
+              <span className="text-[8px] font-mono-tech font-bold text-amber-300 uppercase flex items-center gap-1">
+                <Trophy className="w-2.5 h-2.5 text-amber-400" /> TOP 3 VOLTAS MAIS RÁPIDAS (SESSÃO)
+              </span>
+              {topThreeLaps.map((lap, idx) => {
+                const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉';
+                return (
+                  <div
+                    key={`top-${lap.id}`}
+                    className={`flex items-center justify-between px-2 py-1 rounded text-[9px] font-mono-tech border ${
+                      idx === 0
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/70 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
+                        : 'bg-[#000e24] text-cyan-200 border-[#003366]'
+                    }`}
+                  >
+                    <span className="font-bold flex items-center gap-1.5">
+                      <span>{medal}</span>
+                      <span>#{idx + 1} • VOLTA {lap.id}</span>
+                    </span>
+                    <span className="font-mono font-black">{formatLapTime(lap.splitMs)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* Laps History List (Up to 4 recent laps) */}
           {laps.length > 0 && (
-            <div className={`mt-1 pt-2 border-t ${isNitro ? 'border-red-900/60' : 'border-[#003875]'} flex flex-col gap-1 max-h-28 overflow-y-auto pr-1`}>
+            <div className={`mt-1 pt-2 border-t ${isNitro ? 'border-red-900/60' : 'border-[#003875]'} flex flex-col gap-1 max-h-24 overflow-y-auto pr-1`}>
               <span className="text-[8px] font-mono-tech font-bold text-sky-400/80 uppercase">
                 HISTÓRICO DE VOLTAS
               </span>
