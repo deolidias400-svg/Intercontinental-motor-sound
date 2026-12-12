@@ -347,153 +347,158 @@ export const MetallicSunPlayer: React.FC<Props> = ({
           : 'border-b'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Track identity: Música, Artista & Álbum */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div
-            className={`w-10 h-10 rounded-full border-2 border-amber-300/80 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.45)] ${
-              isPlaying ? 'animate-spin' : ''
-            }`}
-            style={{
-              background:
-                'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
-              animationDuration: '4s',
-            }}
-          >
-            <Disc3 className="w-5 h-5 text-slate-950" />
+      {/* 1. IDENTIDADE DA FAIXA (MÚSICA, ARTISTA & ÁLBUM EM LARGURA TOTAL) */}
+      <div className="flex items-start gap-3 w-full">
+        <div
+          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-amber-300 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(251,191,36,0.5)] mt-0.5 ${
+            isPlaying ? 'animate-spin' : ''
+          }`}
+          style={{
+            background:
+              'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
+            animationDuration: '4s',
+          }}
+        >
+          <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-slate-950" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="text-sm sm:text-base font-display font-black text-white leading-snug break-words">
+            {customAudioName || currentTrack.title}
           </div>
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="text-xs sm:text-sm font-display font-black text-white truncate">
-              {customAudioName || currentTrack.title}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono-tech">
-              <span className="text-cyan-300 font-bold truncate max-w-[220px] sm:max-w-none">
-                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
-              </span>
-              <span className="text-sky-500/70 hidden sm:inline">•</span>
-              <span className="text-emerald-300 font-bold truncate max-w-[240px] sm:max-w-none">
-                ÁLBUM: <strong className="text-emerald-100">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
-                {currentTrack.year ? ` (${currentTrack.year})` : ''}
-              </span>
-              <span className="text-sky-500/70 hidden md:inline">•</span>
-              <span className="text-amber-300/90 hidden md:inline">{currentTrack.bpm} BPM</span>
-            </div>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-0.5 text-xs font-mono-tech leading-snug">
+            <span className="text-cyan-300 font-bold break-words">
+              ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+            </span>
+            <span className="text-sky-400/70 hidden sm:inline">•</span>
+            <span className="text-emerald-300 font-bold break-words">
+              ÁLBUM: <strong className="text-emerald-100">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
+              {currentTrack.year ? ` (${currentTrack.year})` : ''}
+            </span>
+            <span className="text-sky-400/70 hidden sm:inline">•</span>
+            <span className="text-amber-300 font-bold">{currentTrack.bpm} BPM</span>
           </div>
         </div>
+      </div>
 
-        {/* Core Transport & Nitro */}
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playTouchSound('click');
-              onPrevTrack();
-            }}
-            aria-label="Faixa anterior"
-            className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
-          >
-            <SkipBack className="w-3.5 h-3.5" />
-          </button>
+      {/* 2. CONTROLES DE IGNIÇÃO E NAVEGAÇÃO (SEMPRE ABAIXO DE ARTISTA & ÁLBUM, ALTA NITIDEZ) */}
+      <div
+        role="group"
+        aria-label="Controles principais do player"
+        className="w-full flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/10"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playTouchSound('click');
+            onPrevTrack();
+          }}
+          aria-label="Faixa anterior"
+          title="Faixa anterior"
+          className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-sky-300/80 hover:border-white text-white shadow-[0_3px_10px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center cursor-pointer transition-all"
+        >
+          <SkipBack className="w-4 h-4 stroke-[2.5]" />
+        </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const origin = {
-                x: rect.left + rect.width / 2,
-                y: rect.top + rect.height / 2,
-              };
-              if (onTogglePlayWithOrigin) {
-                onTogglePlayWithOrigin(origin);
-              } else {
-                onTogglePlay();
-              }
-            }}
-            aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
-            className={`px-3 h-9 rounded-full border-2 font-mono-tech font-black text-[10px] uppercase flex items-center gap-1.5 cursor-pointer transition-all ${
-              isPlaying
-                ? 'bg-gradient-to-r from-red-600 to-rose-700 border-rose-200 text-white shadow-[0_0_16px_rgba(239,68,68,0.8)]'
-                : isConnecting
-                ? 'bg-amber-400 border-white text-black animate-pulse'
-                : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 border-white text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.7)]'
-            }`}
-          >
-            {isConnecting ? (
-              <Zap className="w-3.5 h-3.5 fill-current" />
-            ) : isPlaying ? (
-              <Square className="w-3 h-3 fill-current" />
-            ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            )}
-            <span>{isPlaying ? 'STOP' : 'IGNIÇÃO'}</span>
-          </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const origin = {
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+            };
+            if (onTogglePlayWithOrigin) {
+              onTogglePlayWithOrigin(origin);
+            } else {
+              onTogglePlay();
+            }
+          }}
+          aria-label={isPlaying ? 'Parar música' : 'Acionar ignição e tocar música'}
+          className={`min-h-[44px] px-4 sm:px-5 flex-1 sm:flex-none rounded-xl border-2 font-mono-tech font-black text-xs tracking-wide uppercase flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all ${
+            isPlaying
+              ? 'bg-gradient-to-b from-red-500 to-rose-700 border-white text-white shadow-[0_0_20px_rgba(239,68,68,0.85),inset_0_1px_0_rgba(255,255,255,0.35)]'
+              : isConnecting
+              ? 'bg-amber-300 border-white text-slate-950 animate-pulse shadow-[0_0_16px_rgba(251,191,36,0.9)]'
+              : 'bg-gradient-to-b from-amber-300 via-yellow-400 to-amber-500 border-white text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.8),inset_0_1px_0_rgba(255,255,255,0.65)] hover:brightness-105'
+          }`}
+        >
+          {isConnecting ? (
+            <Zap className="w-4 h-4 fill-current stroke-[2.5]" />
+          ) : isPlaying ? (
+            <Square className="w-4 h-4 fill-current" />
+          ) : (
+            <Play className="w-4 h-4 fill-current" />
+          )}
+          <span>{isPlaying ? 'STOP' : 'IGNIÇÃO'}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playTouchSound('click');
-              onNextTrack();
-            }}
-            aria-label="Próxima faixa"
-            className="w-9 h-9 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-500/60 hover:border-amber-300 text-white flex items-center justify-center cursor-pointer"
-          >
-            <SkipForward className="w-3.5 h-3.5" />
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playTouchSound('click');
+            onNextTrack();
+          }}
+          aria-label="Próxima faixa"
+          title="Próxima faixa"
+          className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-sky-300/80 hover:border-white text-white shadow-[0_3px_10px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center cursor-pointer transition-all"
+        >
+          <SkipForward className="w-4 h-4 stroke-[2.5]" />
+        </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playTouchSound('heavy');
-              if (!isNitro) audioEngine.playNitroBlast();
-              onToggleNitro();
-            }}
-            aria-pressed={isNitro}
-            className={`px-2.5 h-9 rounded-full border font-mono-tech font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer transition-all ${
-              isNitro
-                ? 'bg-gradient-to-r from-red-600 to-amber-500 border-amber-200 text-white shadow-[0_0_16px_#ff3b00] animate-pulse'
-                : 'bg-slate-900 border-amber-400/50 text-amber-300 hover:border-amber-300'
-            }`}
-            title="Ativar / desativar Nitro Overdrive"
-          >
-            <Flame className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{isNitro ? 'NITRO ON' : 'NITRO'}</span>
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playTouchSound('heavy');
+            if (!isNitro) audioEngine.playNitroBlast();
+            onToggleNitro();
+          }}
+          aria-pressed={isNitro}
+          className={`min-h-[44px] px-3 rounded-xl border-2 font-mono-tech font-black text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
+            isNitro
+              ? 'bg-gradient-to-b from-red-500 to-amber-600 border-white text-white shadow-[0_0_18px_#ff3b00] animate-pulse'
+              : 'bg-slate-800/95 hover:bg-slate-700 border-amber-400 text-amber-200 hover:border-white hover:text-white shadow-[0_3px_10px_rgba(0,0,0,0.7)]'
+          }`}
+          title="Ativar / desativar Nitro Overdrive"
+        >
+          <Flame className="w-4 h-4 stroke-[2.2]" />
+          <span>{isNitro ? 'NITRO ON' : 'NITRO'}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => onLikeTrack(currentTrack.id)}
-            aria-label="Curtir faixa"
-            className={`w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-all ${
-              isLiked
-                ? 'bg-rose-600 border-rose-200 text-white shadow-[0_0_12px_#ff0055]'
-                : 'bg-slate-900 border-slate-600 text-rose-300 hover:border-rose-400'
-            }`}
-          >
-            <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
-          </button>
+        <button
+          type="button"
+          onClick={() => onLikeTrack(currentTrack.id)}
+          aria-label="Curtir faixa"
+          title="Curtir faixa"
+          className={`min-w-[44px] min-h-[44px] px-3 rounded-xl border-2 flex items-center justify-center cursor-pointer active:scale-95 transition-all ${
+            isLiked
+              ? 'bg-rose-600 border-white text-white shadow-[0_0_16px_#ff0055]'
+              : 'bg-slate-800/95 hover:bg-slate-700 border-rose-400 text-rose-200 hover:border-white hover:text-white shadow-[0_3px_10px_rgba(0,0,0,0.7)]'
+          }`}
+        >
+          <Heart className={`w-4 h-4 stroke-[2.3] ${isLiked ? 'fill-current' : ''}`} />
+        </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playTouchSound('toggle');
-              setShowListenerCard((prev) => !prev);
-            }}
-            aria-expanded={showListenerCard}
-            className={`h-9 px-2.5 rounded-full border font-mono-tech font-black text-[9px] uppercase flex items-center gap-1 cursor-pointer transition-all ${
-              showListenerCard
-                ? 'bg-cyan-500/25 border-cyan-300 text-cyan-100 shadow-[0_0_12px_rgba(0,240,255,0.4)]'
-                : 'bg-slate-900 border-cyan-500/50 text-cyan-300 hover:border-cyan-300 hover:text-white'
-            }`}
-            title="Ver informações de Artista e Álbum para os ouvintes"
-          >
-            {isSearchingTrackInfo ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
-            ) : (
-              <Info className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">OUVINTES</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playTouchSound('toggle');
+            setShowListenerCard((prev) => !prev);
+          }}
+          aria-expanded={showListenerCard}
+          className={`min-h-[44px] px-3 rounded-xl border-2 font-mono-tech font-black text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
+            showListenerCard
+              ? 'bg-cyan-500 border-white text-slate-950 shadow-[0_0_16px_rgba(0,240,255,0.75)]'
+              : 'bg-slate-800/95 hover:bg-slate-700 border-cyan-400 text-cyan-200 hover:border-white hover:text-white shadow-[0_3px_10px_rgba(0,0,0,0.7)]'
+          }`}
+          title="Ver informações de Artista e Álbum para os ouvintes"
+        >
+          {isSearchingTrackInfo ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Info className="w-4 h-4 stroke-[2.3]" />
+          )}
+          <span>OUVINTES</span>
+        </button>
       </div>
 
       {/* LISTENER INFO STRIP (ARTIST, ALBUM & GOOGLE SEARCH GROUNDING) */}
