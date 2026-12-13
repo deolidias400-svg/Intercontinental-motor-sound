@@ -740,6 +740,50 @@ body {
   animation-iteration-count: infinite;
 }
 
+@keyframes ottoPistonStroke {
+  0% {
+    transform: translateY(-4.5px);
+  }
+  50% {
+    transform: translateY(4.5px);
+  }
+  100% {
+    transform: translateY(-4.5px);
+  }
+}
+
+.otto-piston-a {
+  animation-name: ottoPistonStroke;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.otto-piston-b {
+  animation-name: ottoPistonStroke;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: reverse;
+}
+
+@keyframes ottoCombustionFlash {
+  0%, 15% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+  30%, 100% {
+    opacity: 0.08;
+    transform: scale(0.75);
+  }
+}
+
+.otto-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation-name: ottoCombustionFlash;
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee-ltr,
   .animate-marquee-ltr-slow,
@@ -755,7 +799,10 @@ body {
   .animate-orbit-slow,
   .animate-orbit-reverse,
   .exhaust-smoke-puff,
-  .engine-rumble {
+  .engine-rumble,
+  .otto-piston-a,
+  .otto-piston-b,
+  .otto-spark {
     animation: none !important;
   }
 }

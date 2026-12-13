@@ -11,6 +11,7 @@ export interface Track {
   bpm: number;
   url: string;
   coverUrl?: string;
+  artistImageUrl?: string;
   bitrate?: string;
   trivia?: string;
   color?: string;

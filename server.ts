@@ -38,8 +38,152 @@ async function startServer() {
     });
   });
 
-  const albumLookupCache = new Map<string, { album: string; year?: string; genre?: string }>();
+  const albumLookupCache = new Map<
+    string,
+    {
+      album?: string;
+      year?: string;
+      genre?: string;
+      coverUrl?: string;
+      artistImageUrl?: string;
+    }
+  >();
   const trackSearchCache = new Map<string, any>();
+
+  async function fetchArtistPortrait(artist: string): Promise<string | undefined> {
+    const clean = artist.trim();
+    if (
+      !clean ||
+      clean.toLowerCase().includes('intercontinental') ||
+      clean.toLowerCase().includes('motor sound') ||
+      clean.toLowerCase().includes('all-stars')
+    ) {
+      return undefined;
+    }
+
+    const candidates = [clean, clean.split(/feat\.|ft\.|,|&/i)[0].trim()].filter(Boolean);
+    const hosts = ['en.wikipedia.org', 'pt.wikipedia.org'];
+
+    for (const candidate of candidates) {
+      for (const host of hosts) {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 1600);
+        try {
+          const slug = encodeURIComponent(candidate.replace(/\s+/g, '_'));
+          const resp = await fetch(`https://${host}/api/rest_v1/page/summary/${slug}`, {
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': 'IntercontinentalMotorSoundV8/1.0 (https://zeno.fm)',
+              Accept: 'application/json',
+            },
+          });
+          if (resp.ok) {
+            const json: any = await resp.json();
+            const thumb = json?.thumbnail?.source || json?.originalimage?.source;
+            if (typeof thumb === 'string' && thumb.startsWith('http')) {
+              return thumb;
+            }
+          }
+        } catch {
+          // Try next source silently
+        } finally {
+          clearTimeout(t);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  async function lookupMediaArtwork(
+    artist: string,
+    title: string
+  ): Promise<{
+    album?: string;
+    year?: string;
+    genre?: string;
+    coverUrl?: string;
+    artistImageUrl?: string;
+  }> {
+    const cleanArtist = artist.trim();
+    const cleanTitle = title.trim();
+    if (!cleanArtist && !cleanTitle) return {};
+
+    const cacheKey = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+    if (albumLookupCache.has(cacheKey)) {
+      return albumLookupCache.get(cacheKey)!;
+    }
+
+    const result: {
+      album?: string;
+      year?: string;
+      genre?: string;
+      coverUrl?: string;
+      artistImageUrl?: string;
+    } = {};
+
+    const isGenericStation =
+      cleanArtist.toLowerCase().includes('intercontinental') ||
+      cleanArtist.toLowerCase().includes('motor sound all-stars');
+
+    if (!isGenericStation) {
+      const itunesPromise = (async () => {
+        const itunesController = new AbortController();
+        const itunesTimeout = setTimeout(() => itunesController.abort(), 2200);
+        try {
+          const q = encodeURIComponent(`${cleanArtist} ${cleanTitle}`.trim());
+          const itunesRes = await fetch(
+            `https://itunes.apple.com/search?term=${q}&entity=song&limit=1`,
+            { signal: itunesController.signal }
+          );
+          if (itunesRes.ok) {
+            const itunesData: any = await itunesRes.json();
+            const hit = itunesData?.results?.[0];
+            if (hit) {
+              if (hit.collectionName) {
+                result.album = String(hit.collectionName).trim();
+              }
+              if (hit.releaseDate) {
+                result.year = String(hit.releaseDate).slice(0, 4);
+              }
+              if (hit.primaryGenreName) {
+                result.genre = String(hit.primaryGenreName).trim();
+              }
+              if (typeof hit.artworkUrl100 === 'string') {
+                result.coverUrl = hit.artworkUrl100
+                  .replace('100x100bb', '600x600bb')
+                  .replace('http://', 'https://');
+              }
+            }
+          }
+        } catch {
+          // Silent fallback
+        } finally {
+          clearTimeout(itunesTimeout);
+        }
+      })();
+
+      const wikiPromise = fetchArtistPortrait(cleanArtist).then((img) => {
+        if (img) result.artistImageUrl = img;
+      });
+
+      await Promise.all([itunesPromise, wikiPromise]);
+      albumLookupCache.set(cacheKey, result);
+    }
+
+    return result;
+  }
+
+  // Dedicated Artwork Endpoint (Album Cover + Artist Portrait)
+  app.get('/api/stream/artwork', async (req, res) => {
+    try {
+      const artist = typeof req.query.artist === 'string' ? req.query.artist : '';
+      const title = typeof req.query.title === 'string' ? req.query.title : '';
+      const info = await lookupMediaArtwork(artist, title);
+      res.json(info);
+    } catch {
+      res.json({});
+    }
+  });
 
   // Live Streaming ICY & Mount Metadata for Zeno.fm stations
   app.get('/api/stream/live-metadata', async (req, res) => {
@@ -54,6 +198,8 @@ async function startServer() {
       let detectedAlbum = '';
       let detectedYear = '';
       let detectedGenre = '';
+      let detectedCoverUrl = '';
+      let detectedArtistImageUrl = '';
 
       try {
         const zenoRes = await fetch(`https://api.zeno.fm/mounts/metadata/subscribe/${zenoKey}`, {
@@ -109,43 +255,12 @@ async function startServer() {
       }
 
       if (detectedTitle && detectedArtist) {
-        // Enrich album & release year from public iTunes Search catalog if Zeno stream omits album
-        if (!detectedAlbum && detectedArtist !== 'Intercontinental V8 Stream') {
-          const cacheKey = `${detectedArtist.toLowerCase()}::${detectedTitle.toLowerCase()}`;
-          const cached = albumLookupCache.get(cacheKey);
-          if (cached) {
-            detectedAlbum = cached.album;
-            detectedYear = cached.year || '';
-            detectedGenre = cached.genre || '';
-          } else {
-            const itunesController = new AbortController();
-            const itunesTimeout = setTimeout(() => itunesController.abort(), 2000);
-            try {
-              const q = encodeURIComponent(`${detectedArtist} ${detectedTitle}`);
-              const itunesRes = await fetch(`https://itunes.apple.com/search?term=${q}&entity=song&limit=1`, {
-                signal: itunesController.signal,
-              });
-              if (itunesRes.ok) {
-                const itunesData: any = await itunesRes.json();
-                const hit = itunesData?.results?.[0];
-                if (hit?.collectionName) {
-                  detectedAlbum = String(hit.collectionName).trim();
-                  detectedYear = hit.releaseDate ? String(hit.releaseDate).slice(0, 4) : '';
-                  detectedGenre = hit.primaryGenreName ? String(hit.primaryGenreName).trim() : '';
-                  albumLookupCache.set(cacheKey, {
-                    album: detectedAlbum,
-                    year: detectedYear || undefined,
-                    genre: detectedGenre || undefined,
-                  });
-                }
-              }
-            } catch {
-              // Silent fallback when iTunes lookup is unavailable
-            } finally {
-              clearTimeout(itunesTimeout);
-            }
-          }
-        }
+        const enriched = await lookupMediaArtwork(detectedArtist, detectedTitle);
+        if (!detectedAlbum && enriched.album) detectedAlbum = enriched.album;
+        if (!detectedYear && enriched.year) detectedYear = enriched.year;
+        if (!detectedGenre && enriched.genre) detectedGenre = enriched.genre;
+        if (enriched.coverUrl) detectedCoverUrl = enriched.coverUrl;
+        if (enriched.artistImageUrl) detectedArtistImageUrl = enriched.artistImageUrl;
 
         return res.json({
           status: 'live_stream',
@@ -153,6 +268,8 @@ async function startServer() {
           artist: detectedArtist,
           album: detectedAlbum || 'Transmissão Ao Vivo • Rádio V8',
           year: detectedYear || undefined,
+          coverUrl: detectedCoverUrl || undefined,
+          artistImageUrl: detectedArtistImageUrl || undefined,
           hasExplicitAlbum: Boolean(detectedAlbum),
           isRealStreamMetadata: true,
           genre: detectedGenre || 'Automotive & V8 Dance / High Speed Hits',
@@ -261,10 +378,15 @@ RESUMO: <resumo objetivo em 2 frases sobre o artista, o álbum e uma curiosidade
         }
       }
 
+      const resolvedArtist = artistMatch?.[1]?.trim() || cleanArtist || 'Artista não identificado';
+      const artwork = await lookupMediaArtwork(resolvedArtist, cleanTitle);
+
       const payload = {
-        artist: artistMatch?.[1]?.trim() || cleanArtist || 'Artista não identificado',
-        album: albumMatch?.[1]?.trim() || cleanAlbum || 'Single / Rádio Ao Vivo',
-        year: yearMatch?.[1]?.trim() || '',
+        artist: resolvedArtist,
+        album: albumMatch?.[1]?.trim() || artwork.album || cleanAlbum || 'Single / Rádio Ao Vivo',
+        year: yearMatch?.[1]?.trim() || artwork.year || '',
+        coverUrl: artwork.coverUrl || undefined,
+        artistImageUrl: artwork.artistImageUrl || undefined,
         listenerInfo: summaryMatch?.[1]?.trim() || rawText,
         rawText,
         sources,

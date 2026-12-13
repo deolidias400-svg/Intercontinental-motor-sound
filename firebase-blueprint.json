@@ -1,0 +1,71 @@
+{
+  "entities": {
+    "RadioStats": {
+      "title": "RadioStats",
+      "description": "Global cumulative audience counter for the Intercontinental Motor Sound V8 radio.",
+      "type": "object",
+      "properties": {
+        "totalListeners": {
+          "type": "integer",
+          "description": "Monotonically incremented total number of listener sessions."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when totalListeners was last incremented."
+        }
+      },
+      "required": ["totalListeners", "updatedAt"]
+    },
+    "ListenerSession": {
+      "title": "ListenerSession",
+      "description": "Non-PII ephemeral presence record tracking active radio listeners.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Randomly generated browser session identifier."
+        },
+        "stationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identifier of the radio station being tuned."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the listener session is currently open."
+        },
+        "isPlaying": {
+          "type": "boolean",
+          "description": "Whether audio playback is currently active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session was first registered."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest heartbeat."
+        }
+      },
+      "required": ["sessionId", "stationId", "isActive", "isPlaying", "createdAt", "lastSeenAt"]
+    }
+  },
+  "firestore": {
+    "/radio_stats/{statId}": {
+      "schema": { "$ref": "#/entities/RadioStats" },
+      "description": "Singleton global radio audience statistics document (statId='global')."
+    },
+    "/listener_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ListenerSession" },
+      "description": "Active non-PII listener presence heartbeats used to count concurrent listeners."
+    }
+  }
+}

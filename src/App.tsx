@@ -14,7 +14,15 @@ import { AiEqualizerModal } from './components/AiEqualizerModal';
 import { AudioTranscriberModal } from './components/AudioTranscriberModal';
 import { ExportSessionModal } from './components/ExportSessionModal';
 import { AppDownloadModal } from './components/AppDownloadModal';
+import { ConnectivityModal } from './components/ConnectivityModal';
 import { MetallicSunPlayer, SolarTabId } from './components/MetallicSunPlayer';
+import {
+  fetchActiveListenerCount,
+  getOrCreateListenerSessionId,
+  incrementGlobalListenerCountOnce,
+  subscribeGlobalListenerStats,
+  upsertListenerSession,
+} from './utils/listenerStatsService';
 import androidImg from './assets/images/android_presenter_1791154832821.jpg';
 
 import {
@@ -85,17 +93,28 @@ export default function App() {
         artist: string;
         album: string;
         year?: string;
+        coverUrl?: string;
+        artistImageUrl?: string;
         listenerInfo?: string;
         sources?: { title: string; uri: string }[];
       }
     >
   >(new Map());
+  const artworkAttemptedRef = useRef<Set<string>>(new Set());
 
-  // AI Modal, Transcriber Modal, Export Modal & PWA Download Modal
+  // AI Modal, Transcriber Modal, Export Modal, Download Modal & Connectivity Modal
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
   const [isTranscriberOpen, setIsTranscriberOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState<boolean>(false);
+  const [isConnectivityOpen, setIsConnectivityOpen] = useState<boolean>(false);
+  const [isPureStreamMode, setIsPureStreamMode] = useState<boolean>(false);
+
+  // Firebase Audience Telemetry (ouvindo agora / total já escutaram)
+  const [liveListeners, setLiveListeners] = useState<number>(1);
+  const [totalListeners, setTotalListeners] = useState<number>(1);
+  const [isStatsLoading, setIsStatsLoading] = useState<boolean>(true);
+  const listenerSessionIdRef = useRef<string>(getOrCreateListenerSessionId());
 
   // Real-time Telemetry
   const [telemetry, setTelemetry] = useState<TelemetryData>({
@@ -163,6 +182,8 @@ export default function App() {
           artist: cached.artist || prev.artist,
           album: cached.album || prev.album,
           year: cached.year || prev.year,
+          coverUrl: cached.coverUrl || prev.coverUrl,
+          artistImageUrl: cached.artistImageUrl || prev.artistImageUrl,
           listenerInfo: cached.listenerInfo || prev.listenerInfo,
           trivia: cached.listenerInfo || prev.trivia,
           groundingSources: cached.sources,
@@ -195,6 +216,8 @@ export default function App() {
           artist: data.artist || artist,
           album: data.album || target.album || 'Single / Rádio Ao Vivo',
           year: data.year || undefined,
+          coverUrl: data.coverUrl || undefined,
+          artistImageUrl: data.artistImageUrl || undefined,
           listenerInfo: data.listenerInfo || data.rawText || undefined,
           sources: Array.isArray(data.sources) ? data.sources : [],
         };
@@ -206,6 +229,8 @@ export default function App() {
           artist: resolved.artist || prev.artist,
           album: resolved.album || prev.album,
           year: resolved.year || prev.year,
+          coverUrl: resolved.coverUrl || prev.coverUrl,
+          artistImageUrl: resolved.artistImageUrl || prev.artistImageUrl,
           listenerInfo: resolved.listenerInfo,
           trivia: resolved.listenerInfo || prev.trivia,
           groundingSources: resolved.sources,
@@ -219,7 +244,47 @@ export default function App() {
     [currentTrack, customAudioName, currentStation.name]
   );
 
-  // Polling de metadados do streaming ao vivo (nome da música, cantor e disco)
+  // Busca automática de foto do artista e capa do álbum (sem chamar Gemini) quando a faixa muda
+  useEffect(() => {
+    const title = (customAudioName || currentTrack.title || '').trim();
+    const artist = (currentTrack.artist || '').trim();
+    if (!artist || artist.toLowerCase().includes('motor sound') || artist.toLowerCase().includes('ouvinte')) {
+      return;
+    }
+    const key = `${artist.toLowerCase()}::${title.toLowerCase()}`;
+    if (artworkAttemptedRef.current.has(key)) return;
+    if (currentTrack.coverUrl && currentTrack.artistImageUrl) return;
+
+    artworkAttemptedRef.current.add(key);
+    let cancelled = false;
+
+    fetch(`/api/stream/artwork?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((art) => {
+        if (cancelled || !art) return;
+        if (!art.coverUrl && !art.artistImageUrl && !art.album) return;
+        setCurrentTrack((prev) => {
+          if ((prev.artist || '').trim().toLowerCase() !== artist.toLowerCase()) return prev;
+          return {
+            ...prev,
+            coverUrl: art.coverUrl || prev.coverUrl,
+            artistImageUrl: art.artistImageUrl || prev.artistImageUrl,
+            album:
+              art.album && (!prev.album || prev.album.includes('Rádio Ao Vivo'))
+                ? art.album
+                : prev.album,
+            year: art.year || prev.year,
+          };
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack.artist, currentTrack.title, currentTrack.coverUrl, currentTrack.artistImageUrl, customAudioName]);
+
+  // Polling de metadados do streaming ao vivo (nome da música, cantor, disco e fotos)
   useEffect(() => {
     let isCancelled = false;
 
@@ -245,7 +310,9 @@ export default function App() {
             const changed =
               prev.title !== data.title ||
               prev.artist !== data.artist ||
-              (data.album && prev.album !== data.album);
+              (data.album && prev.album !== data.album) ||
+              (data.coverUrl && prev.coverUrl !== data.coverUrl) ||
+              (data.artistImageUrl && prev.artistImageUrl !== data.artistImageUrl);
             if (!changed && (!cachedInfo || prev.album === cachedInfo.album)) return prev;
             return {
               ...prev,
@@ -253,6 +320,8 @@ export default function App() {
               artist: cachedInfo?.artist || data.artist,
               album: cachedInfo?.album || data.album || prev.album,
               year: cachedInfo?.year || data.year || prev.year,
+              coverUrl: cachedInfo?.coverUrl || data.coverUrl || prev.coverUrl,
+              artistImageUrl: cachedInfo?.artistImageUrl || data.artistImageUrl || prev.artistImageUrl,
               genre: data.genre || prev.genre,
               bitrate: data.bitrate || prev.bitrate,
               listenerInfo: cachedInfo?.listenerInfo || prev.listenerInfo,
@@ -274,6 +343,103 @@ export default function App() {
       clearInterval(interval);
     };
   }, [customAudioName, currentStation.url]);
+
+  const sessionBootstrappedRef = useRef<boolean>(false);
+  const latestPresenceRef = useRef<{ stationId: string; isPlaying: boolean }>({
+    stationId: currentStation.id,
+    isPlaying,
+  });
+
+  useEffect(() => {
+    latestPresenceRef.current = { stationId: currentStation.id, isPlaying };
+  }, [currentStation.id, isPlaying]);
+
+  // Firebase: Registrar sessão única, contar ouvintes ao vivo e total acumulado
+  useEffect(() => {
+    let cancelled = false;
+    const sessionId = listenerSessionIdRef.current;
+
+    const unsubscribeTotal = subscribeGlobalListenerStats((total) => {
+      if (!cancelled) {
+        setTotalListeners(total);
+        setIsStatsLoading(false);
+      }
+    });
+
+    const bootstrapSession = async () => {
+      try {
+        await incrementGlobalListenerCountOnce();
+      } catch {
+        // Structured error already emitted by handleFirestoreError
+      }
+      try {
+        await upsertListenerSession({
+          sessionId,
+          stationId: latestPresenceRef.current.stationId,
+          isActive: true,
+          isPlaying: latestPresenceRef.current.isPlaying,
+        });
+        sessionBootstrappedRef.current = true;
+        const count = await fetchActiveListenerCount();
+        if (!cancelled) {
+          setLiveListeners(count);
+          setIsStatsLoading(false);
+        }
+      } catch {
+        if (!cancelled) setIsStatsLoading(false);
+      }
+    };
+
+    bootstrapSession();
+
+    const heartbeatTimer = window.setInterval(async () => {
+      try {
+        await upsertListenerSession({
+          sessionId,
+          stationId: latestPresenceRef.current.stationId,
+          isActive: true,
+          isPlaying: latestPresenceRef.current.isPlaying,
+        });
+        const count = await fetchActiveListenerCount();
+        if (!cancelled) setLiveListeners(count);
+      } catch {
+        // Keep current count on transient failure
+      }
+    }, 60000);
+
+    const handlePageHide = () => {
+      upsertListenerSession({
+        sessionId,
+        stationId: latestPresenceRef.current.stationId,
+        isActive: false,
+        isPlaying: false,
+      }).catch(() => {});
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeatTimer);
+      window.removeEventListener('pagehide', handlePageHide);
+      unsubscribeTotal();
+    };
+  }, []);
+
+  // Atualizar status de reprodução/estação na sessão ativa após o bootstrap inicial
+  useEffect(() => {
+    if (!sessionBootstrappedRef.current) return;
+    const sessionId = listenerSessionIdRef.current;
+    upsertListenerSession({
+      sessionId,
+      stationId: currentStation.id,
+      isActive: true,
+      isPlaying,
+    })
+      .then(() => fetchActiveListenerCount())
+      .then((count) => setLiveListeners(count))
+      .catch(() => {});
+  }, [currentStation.id, isPlaying]);
 
   // Sons de clique em todos os botões do player (como em um sistema operacional)
   useEffect(() => {
@@ -456,15 +622,16 @@ export default function App() {
       setCustomAudioName(null);
       setCurrentTrack(trackToPlay);
       if (audioEl.src !== trackToPlay.url) {
-        audioEl.src = trackToPlay.url;
+        audioEngine.setStreamSource(trackToPlay.url);
       }
     } else {
       const neededSrc = targetTrack.url || currentStation.url;
       if (!audioEl.src || audioEl.src === window.location.href || audioEl.src !== neededSrc) {
-        audioEl.src = neededSrc;
+        audioEngine.setStreamSource(neededSrc);
       }
     }
 
+    audioEngine.setPlaybackIntent(true);
     audioEngine.setVolume(volume / 100);
     audioEngine.setEqualizer(currentProfile.lowGain, currentProfile.midGain, currentProfile.highGain, {
       subBass: currentProfile.subBassGain,
@@ -492,6 +659,7 @@ export default function App() {
               recordPlayInHistory(targetTrack);
             })
             .catch(() => {
+              audioEngine.setPlaybackIntent(false);
               setIsConnecting(false);
             });
         });
@@ -503,6 +671,7 @@ export default function App() {
   }, [currentTrack, currentStation.url, volume, currentProfile, isNitro, recordPlayInHistory, triggerV8Ignition]);
 
   const handleStop = useCallback(() => {
+    audioEngine.setPlaybackIntent(false);
     const audioEl = audioEngine.getAudioElement();
     if (audioEl) {
       audioEl.pause();
@@ -631,13 +800,25 @@ export default function App() {
   const handleSelectStation = (station: RadioStation) => {
     setCurrentStation(station);
     setCustomAudioName(null);
+    audioEngine.setStreamSource(station.url);
 
     const audioEl = audioEngine.getAudioElement();
-    if (audioEl) {
-      audioEl.src = station.url;
-      if (isPlaying) {
-        audioEl.play().catch((e) => console.warn(e));
-      }
+    if (audioEl && isPlaying) {
+      audioEngine.setPlaybackIntent(true);
+      audioEl.play().catch((e) => console.warn(e));
+    }
+  };
+
+  const handleTogglePureStreamMode = (enabled: boolean) => {
+    setIsPureStreamMode(enabled);
+    audioEngine.setPureStreamMode(enabled);
+    if (!enabled) {
+      audioEngine.setEqualizer(currentProfile.lowGain, currentProfile.midGain, currentProfile.highGain, {
+        subBass: currentProfile.subBassGain,
+        presence: currentProfile.presenceGain,
+        reverbWet: currentProfile.reverbWet,
+        presetId: currentProfile.id,
+      });
     }
   };
 
@@ -859,6 +1040,11 @@ export default function App() {
           onOpenTranscriber={() => setIsTranscriberOpen(true)}
           onOpenExport={() => setIsExportModalOpen(true)}
           onOpenDownloadApp={() => setIsDownloadModalOpen(true)}
+          onOpenConnectivity={() => setIsConnectivityOpen(true)}
+          isPureStreamMode={isPureStreamMode}
+          liveListeners={liveListeners}
+          totalListeners={totalListeners}
+          isStatsLoading={isStatsLoading}
           isSearchingTrackInfo={isSearchingTrackInfo}
           trackSearchError={trackSearchError}
           onLookupTrackInfo={() => handleLookupTrackInfo(undefined, true)}
@@ -944,6 +1130,14 @@ export default function App() {
       <AppDownloadModal
         isOpen={isDownloadModalOpen}
         onClose={() => setIsDownloadModalOpen(false)}
+      />
+
+      {/* CONNECTIVITY HUB MODAL (CAST, WI-FI, BLUETOOTH, AUDIO OUTPUTS & PURE STREAM) */}
+      <ConnectivityModal
+        isOpen={isConnectivityOpen}
+        onClose={() => setIsConnectivityOpen(false)}
+        isPureStreamMode={isPureStreamMode}
+        onTogglePureStreamMode={handleTogglePureStreamMode}
       />
     </div>
   );

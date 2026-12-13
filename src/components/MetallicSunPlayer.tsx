@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
+  Cast,
   Disc3,
   Download,
   ExternalLink,
   FileJson,
   Flame,
   Gauge,
+  Headphones,
   Heart,
   Info,
   LayoutGrid,
@@ -24,6 +26,8 @@ import {
   Sliders,
   Sparkles,
   Square,
+  User,
+  Users,
   Volume2,
   VolumeX,
   Zap,
@@ -245,6 +249,11 @@ interface Props {
   onOpenTranscriber: () => void;
   onOpenExport: () => void;
   onOpenDownloadApp: () => void;
+  onOpenConnectivity: () => void;
+  isPureStreamMode?: boolean;
+  liveListeners?: number;
+  totalListeners?: number;
+  isStatsLoading?: boolean;
   isSearchingTrackInfo?: boolean;
   trackSearchError?: string | null;
   onLookupTrackInfo?: () => void;
@@ -290,6 +299,11 @@ export const MetallicSunPlayer: React.FC<Props> = ({
   onOpenTranscriber,
   onOpenExport,
   onOpenDownloadApp,
+  onOpenConnectivity,
+  isPureStreamMode = false,
+  liveListeners = 1,
+  totalListeners = 1,
+  isStatsLoading = false,
   isSearchingTrackInfo = false,
   trackSearchError = null,
   onLookupTrackInfo,
@@ -299,9 +313,19 @@ export const MetallicSunPlayer: React.FC<Props> = ({
 }) => {
   const [clock, setClock] = useState('');
   const [showListenerCard, setShowListenerCard] = useState(false);
+  const [coverImgError, setCoverImgError] = useState(false);
+  const [artistImgError, setArtistImgError] = useState(false);
   const lastVolRef = useRef(80);
   const chamberRef = useRef<HTMLDivElement | null>(null);
   const playerCasingRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setCoverImgError(false);
+  }, [currentTrack.coverUrl]);
+
+  useEffect(() => {
+    setArtistImgError(false);
+  }, [currentTrack.artistImageUrl, currentTrack.coverUrl]);
 
   useEffect(() => {
     const update = () => {
@@ -347,27 +371,63 @@ export const MetallicSunPlayer: React.FC<Props> = ({
           : 'border-b'
       }`}
     >
-      {/* 1. IDENTIDADE DA FAIXA (MÚSICA, ARTISTA & ÁLBUM EM LARGURA TOTAL) */}
+      {/* 1. IDENTIDADE DA FAIXA (CAPA DO ÁLBUM, FOTO DO ARTISTA, MÚSICA E DISCO) */}
       <div className="flex items-start gap-3 w-full">
-        <div
-          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-amber-300 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(251,191,36,0.5)] mt-0.5 ${
-            isPlaying ? 'animate-spin' : ''
-          }`}
-          style={{
-            background:
-              'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
-            animationDuration: '4s',
-          }}
-        >
-          <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-slate-950" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1">
+        {currentTrack.coverUrl && !coverImgError ? (
+          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-amber-300 overflow-hidden shrink-0 shadow-[0_0_16px_rgba(251,191,36,0.5)] mt-0.5 relative bg-slate-950">
+            <img
+              src={currentTrack.coverUrl}
+              alt={`Capa do álbum ${currentTrack.album || currentTrack.title}`}
+              referrerPolicy="no-referrer"
+              onError={() => setCoverImgError(true)}
+              className="w-full h-full object-cover"
+            />
+            {isPlaying && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1 right-1 w-3.5 h-3.5 rounded-full bg-amber-300/95 border border-slate-950 flex items-center justify-center shadow"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+              </span>
+            )}
+          </div>
+        ) : (
+          <div
+            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-amber-300 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(251,191,36,0.5)] mt-0.5 ${
+              isPlaying ? 'animate-spin' : ''
+            }`}
+            style={{
+              background:
+                'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
+              animationDuration: '4s',
+            }}
+          >
+            <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-slate-950" />
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="text-sm sm:text-base font-display font-black text-white leading-snug break-words">
             {customAudioName || currentTrack.title}
           </div>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-0.5 text-xs font-mono-tech leading-snug">
-            <span className="text-cyan-300 font-bold break-words">
-              ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-1 text-xs font-mono-tech leading-snug">
+            <span className="inline-flex items-center gap-1.5 text-cyan-300 font-bold break-words">
+              {(currentTrack.artistImageUrl || currentTrack.coverUrl) && !artistImgError ? (
+                <img
+                  src={currentTrack.artistImageUrl || currentTrack.coverUrl}
+                  alt={currentTrack.artist}
+                  referrerPolicy="no-referrer"
+                  onError={() => setArtistImgError(true)}
+                  className="w-6 h-6 rounded-full object-cover border border-cyan-300 shrink-0 bg-slate-900"
+                />
+              ) : (
+                <span className="w-5 h-5 rounded-full bg-cyan-950 border border-cyan-400/60 flex items-center justify-center shrink-0">
+                  <User className="w-3 h-3 text-cyan-300" />
+                </span>
+              )}
+              <span>
+                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+              </span>
             </span>
             <span className="text-sky-400/70 hidden sm:inline">•</span>
             <span className="text-emerald-300 font-bold break-words">
@@ -499,20 +559,48 @@ export const MetallicSunPlayer: React.FC<Props> = ({
           )}
           <span>OUVINTES</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.playTouchSound('switch');
+            onOpenConnectivity();
+          }}
+          className={`min-h-[44px] px-3 rounded-xl border-2 font-mono-tech font-black text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
+            isPureStreamMode
+              ? 'bg-emerald-500 border-white text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.7)]'
+              : 'bg-slate-800/95 hover:bg-slate-700 border-sky-300 text-sky-100 hover:border-white shadow-[0_3px_10px_rgba(0,0,0,0.7)]'
+          }`}
+          title="Conectar Google Cast, Caixas Wi-Fi, Bluetooth ou Saídas de Áudio"
+        >
+          <Cast className="w-4 h-4 stroke-[2.3]" />
+          <span>CONECTAR</span>
+        </button>
       </div>
 
-      {/* LISTENER INFO STRIP (ARTIST, ALBUM & GOOGLE SEARCH GROUNDING) */}
+      {/* LISTENER INFO STRIP (ARTIST, ALBUM, PHOTOS & GOOGLE SEARCH GROUNDING) */}
       {showListenerCard && (
         <div className="rounded-xl bg-[#000b1d]/95 border border-cyan-500/50 p-3 text-xs font-mono-tech space-y-2 shadow-[inset_0_0_16px_rgba(0,240,255,0.12)]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#003b7a] pb-2">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
-              <span className="text-cyan-300 font-bold">
-                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
-              </span>
-              <span className="text-emerald-300 font-bold">
-                ÁLBUM: <strong className="text-white">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
-                {currentTrack.year ? ` (${currentTrack.year})` : ''}
-              </span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              {(currentTrack.artistImageUrl || currentTrack.coverUrl) && !artistImgError && (
+                <img
+                  src={currentTrack.artistImageUrl || currentTrack.coverUrl}
+                  alt={currentTrack.artist}
+                  referrerPolicy="no-referrer"
+                  onError={() => setArtistImgError(true)}
+                  className="w-10 h-10 rounded-full object-cover border-2 border-cyan-400 shrink-0 bg-slate-900"
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] min-w-0">
+                <span className="text-cyan-300 font-bold">
+                  ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
+                </span>
+                <span className="text-emerald-300 font-bold">
+                  ÁLBUM: <strong className="text-white">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
+                  {currentTrack.year ? ` (${currentTrack.year})` : ''}
+                </span>
+              </div>
             </div>
             {onLookupTrackInfo && (
               <button
@@ -984,6 +1072,20 @@ export const MetallicSunPlayer: React.FC<Props> = ({
               <span className="px-2 py-0.5 rounded bg-black/35 border border-white/15 text-sky-200 hidden sm:inline">
                 {clock || '00:00:00'} • {currentStation.name}
               </span>
+              <span
+                className="px-2 py-0.5 rounded bg-emerald-950/75 border border-emerald-400/45 text-emerald-200 flex items-center gap-1.5"
+                title="Audiência em tempo real registrada no banco de dados da rádio"
+              >
+                <Headphones className="w-3 h-3 text-emerald-300 shrink-0" />
+                <span>
+                  {isStatsLoading ? '...' : liveListeners} OUVINDO
+                </span>
+                <span className="text-emerald-400/70">•</span>
+                <Users className="w-3 h-3 text-amber-300 shrink-0" />
+                <span className="text-amber-200">
+                  {isStatsLoading ? '...' : totalListeners.toLocaleString('pt-BR')} TOTAL
+                </span>
+              </span>
             </div>
             <div className="flex items-center gap-2.5 mt-1 min-w-0">
               <V8EngineLogo isPlaying={isPlaying} isNitro={isNitro} />
@@ -995,6 +1097,16 @@ export const MetallicSunPlayer: React.FC<Props> = ({
 
           {/* Utility Buttons */}
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playTouchSound('switch');
+                onOpenConnectivity();
+              }}
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-300/80 text-cyan-100 text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer shadow-[0_0_10px_rgba(0,240,255,0.2)]"
+            >
+              <Cast className="w-3.5 h-3.5 text-cyan-300" /> CONECTAR
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1140,9 +1252,9 @@ export const MetallicSunPlayer: React.FC<Props> = ({
           </div>
         )}
 
-        {/* BOTTOM TELEMETRY BAR */}
-        <footer className="px-3 sm:px-5 py-2.5 border-t theme-footer-surface flex flex-wrap items-center justify-center sm:justify-between gap-x-4 gap-y-1 text-[10px] font-mono-tech text-sky-200/90">
-          <div className="flex items-center gap-3">
+        {/* BOTTOM TELEMETRY & AUDIENCE BAR */}
+        <footer className="px-3 sm:px-5 py-2.5 border-t theme-footer-surface flex flex-wrap items-center justify-center sm:justify-between gap-x-4 gap-y-1.5 text-[10px] font-mono-tech text-sky-200/90">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
             <span>
               RPM: <strong className="text-white">{isPlaying ? telemetry.rpm : 0}</strong>
             </span>
@@ -1157,8 +1269,16 @@ export const MetallicSunPlayer: React.FC<Props> = ({
                 {telemetry.hp}% HP
               </strong>
             </span>
+            <span>•</span>
+            <span className="text-emerald-300">
+              OUVINDO AGORA: <strong className="text-white">{isStatsLoading ? '...' : liveListeners}</strong>
+            </span>
+            <span>•</span>
+            <span className="text-amber-200">
+              JÁ ESCUTARAM: <strong className="text-white">{isStatsLoading ? '...' : totalListeners.toLocaleString('pt-BR')}</strong>
+            </span>
           </div>
-          <span className="hidden sm:inline text-sky-300/80">
+          <span className="hidden lg:inline text-sky-300/80">
             ESPAÇO Play/Pause • ←/→ Faixa • ↑/↓ Volume • N Nitro • M Mudo
           </span>
         </footer>

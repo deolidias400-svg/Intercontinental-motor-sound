@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap & Strict Keys)
+    function isValidRadioStats(data) {
+      return data.keys().hasAll(['totalListeners', 'updatedAt'])
+        && data.keys().hasOnly(['totalListeners', 'updatedAt'])
+        && data.totalListeners is int
+        && data.totalListeners >= 1
+        && data.totalListeners <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidListenerSession(data) {
+      return data.keys().hasAll(['sessionId', 'stationId', 'isActive', 'isPlaying', 'createdAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['sessionId', 'stationId', 'isActive', 'isPlaying', 'createdAt', 'lastSeenAt'])
+        && isValidSessionId(data.sessionId)
+        && isValidId(data.stationId)
+        && data.isActive is bool
+        && data.isPlaying is bool
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    // 4. Global Audience Counter (/radio_stats/global)
+    match /radio_stats/{statId} {
+      allow get: if statId == 'global';
+      allow list: if false;
+
+      allow create: if statId == 'global'
+        && isValidRadioStats(incoming())
+        && incoming().totalListeners == 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if statId == 'global'
+        && isValidRadioStats(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['totalListeners', 'updatedAt'])
+        && incoming().totalListeners == existing().totalListeners + 1
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // 5. Non-PII Live Listener Presence (/listener_sessions/{sessionId})
+    match /listener_sessions/{sessionId} {
+      allow get: if isValidSessionId(sessionId);
+      allow list: if resource.data.isActive == true;
+
+      allow create: if isValidSessionId(sessionId)
+        && isValidListenerSession(incoming())
+        && incoming().sessionId == sessionId
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time;
+
+      allow update: if isValidSessionId(sessionId)
+        && isValidListenerSession(incoming())
+        && incoming().sessionId == existing().sessionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stationId', 'isActive', 'isPlaying', 'lastSeenAt']);
+
+      allow delete: if false;
+    }
+  }
+}

@@ -20,6 +20,11 @@ class AudioEngine {
   private timeDomainArray: Uint8Array<ArrayBuffer> | null = null;
   private isInitialized = false;
   private currentEqTilt = { low: 0, mid: 0, high: 0, reverb: 0 };
+  private pureStreamMode = false;
+  private isStreamSupposedToPlay = false;
+  private stallTimerId: number | null = null;
+  private lastStreamUrl = '';
+  private currentSinkId = '';
 
   private createStadiumImpulse(ctx: AudioContext): AudioBuffer {
     const sampleRate = ctx.sampleRate;
@@ -47,25 +52,67 @@ class AudioEngine {
     return impulse;
   }
 
+  private clearStallWatchdog() {
+    if (this.stallTimerId !== null) {
+      window.clearTimeout(this.stallTimerId);
+      this.stallTimerId = null;
+    }
+  }
+
+  private scheduleStallRecovery() {
+    this.clearStallWatchdog();
+    if (!this.isStreamSupposedToPlay || !this.audio) return;
+    this.stallTimerId = window.setTimeout(() => {
+      if (!this.audio || !this.isStreamSupposedToPlay || this.audio.paused) return;
+      const src = this.lastStreamUrl || this.audio.src;
+      if (!src || src.startsWith('blob:')) return;
+      try {
+        const sep = src.includes('?') ? '&' : '?';
+        const refreshed = `${src.split('&_t=')[0].split('?_t=')[0]}${sep}_t=${Date.now()}`;
+        this.audio.src = refreshed;
+        this.audio.load();
+        this.audio.play().catch(() => {});
+      } catch {
+        // Ignore transient recovery failure
+      }
+    }, 3500);
+  }
+
   public init() {
     if (this.isInitialized && this.ctx) {
       if (this.ctx.state === 'suspended') {
-        this.ctx.resume();
+        this.ctx.resume().catch(() => {});
       }
       return;
     }
 
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    this.ctx = new AudioContextClass();
+    // 'playback' buffer prevents crackling/skipping under 60fps Canvas & UI load
+    this.ctx = new AudioContextClass({ latencyHint: 'playback' });
 
     this.audio = new Audio();
     this.audio.crossOrigin = 'anonymous';
-    this.audio.preload = 'auto';
+    this.audio.preload = 'none';
+
+    this.audio.addEventListener('playing', () => {
+      this.isStreamSupposedToPlay = true;
+      this.clearStallWatchdog();
+    });
+    this.audio.addEventListener('pause', () => {
+      this.isStreamSupposedToPlay = false;
+      this.clearStallWatchdog();
+    });
+    this.audio.addEventListener('waiting', () => {
+      this.scheduleStallRecovery();
+    });
+    this.audio.addEventListener('stalled', () => {
+      this.scheduleStallRecovery();
+    });
 
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 1024;
-    // Ultra-snappy smoothing for 60fps razor-sharp spectrum analyzer response
-    this.analyser.smoothingTimeConstant = 0.18;
+    // Smooth 60fps analyzer response without heavy CPU jitter
+    this.analyser.smoothingTimeConstant = 0.24;
     this.analyser.minDecibels = -88;
     this.analyser.maxDecibels = -10;
     this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
@@ -98,12 +145,13 @@ class AudioEngine {
     this.highFilter.frequency.value = 6500;
     this.highFilter.gain.value = 0;
 
+    // Post-sum master soft limiter prevents EQ/Reverb/Nitro digital clipping & crackling
     this.compressor = this.ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -14;
-    this.compressor.knee.value = 12;
-    this.compressor.ratio.value = 3.5;
-    this.compressor.attack.value = 0.005;
-    this.compressor.release.value = 0.16;
+    this.compressor.threshold.value = -9;
+    this.compressor.knee.value = 16;
+    this.compressor.ratio.value = 6;
+    this.compressor.attack.value = 0.004;
+    this.compressor.release.value = 0.2;
 
     this.dryGain = this.ctx.createGain();
     this.dryGain.gain.value = 1.0;
@@ -122,42 +170,103 @@ class AudioEngine {
 
     this.source = this.ctx.createMediaElementSource(this.audio);
 
-    // 5-Band EQ + Compressor + Parallel Stadium Reverb DSP Graph
+    // 5-Band EQ -> Dry/Reverb Sum -> Nitro -> Brickwall Limiter -> Master -> Analyser -> Out
     this.source.connect(this.subBassFilter);
     this.subBassFilter.connect(this.lowFilter);
     this.lowFilter.connect(this.midFilter);
     this.midFilter.connect(this.presenceFilter);
     this.presenceFilter.connect(this.highFilter);
-    this.highFilter.connect(this.compressor);
 
     // Dry path
-    this.compressor.connect(this.dryGain);
+    this.highFilter.connect(this.dryGain);
     this.dryGain.connect(this.nitroGain);
 
     // Parallel Stadium Reverb path
-    this.compressor.connect(this.reverbNode);
+    this.highFilter.connect(this.reverbNode);
     this.reverbNode.connect(this.reverbWetGain);
     this.reverbWetGain.connect(this.nitroGain);
 
-    this.nitroGain.connect(this.masterGain);
+    // Limiter sits AFTER summing dry + wet + nitro so audio never clips
+    this.nitroGain.connect(this.compressor);
+    this.compressor.connect(this.masterGain);
     this.masterGain.connect(this.analyser);
     this.analyser.connect(this.ctx.destination);
 
     this.isInitialized = true;
   }
 
-  // Pre-warms the audio pipeline and opens stream socket for instant 0ms playback
+  public setStreamSource(url: string) {
+    if (!this.isInitialized) this.init();
+    this.lastStreamUrl = url;
+    if (this.audio && url) {
+      this.audio.src = url;
+    }
+  }
+
+  public setPlaybackIntent(playing: boolean) {
+    this.isStreamSupposedToPlay = playing;
+    if (!playing) {
+      this.clearStallWatchdog();
+    }
+  }
+
+  public setPureStreamMode(enabled: boolean) {
+    this.pureStreamMode = enabled;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (enabled) {
+      // Bypass EQ/reverb boosts for zero-overhead clean studio pass-through
+      this.subBassFilter?.gain.setTargetAtTime(0, t, 0.05);
+      this.lowFilter?.gain.setTargetAtTime(0, t, 0.05);
+      this.midFilter?.gain.setTargetAtTime(0, t, 0.05);
+      this.presenceFilter?.gain.setTargetAtTime(0, t, 0.05);
+      this.highFilter?.gain.setTargetAtTime(0, t, 0.05);
+      this.dryGain?.gain.setTargetAtTime(1.0, t, 0.05);
+      this.reverbWetGain?.gain.setTargetAtTime(0, t, 0.05);
+    }
+  }
+
+  public isPureStreamMode(): boolean {
+    return this.pureStreamMode;
+  }
+
+  public async setAudioOutputDevice(deviceId: string): Promise<boolean> {
+    if (!this.isInitialized) this.init();
+    this.currentSinkId = deviceId;
+    let applied = false;
+    try {
+      const ctxAny = this.ctx as any;
+      if (ctxAny && typeof ctxAny.setSinkId === 'function') {
+        await ctxAny.setSinkId(deviceId);
+        applied = true;
+      }
+    } catch (err) {
+      console.warn('AudioContext setSinkId warning:', err);
+    }
+    try {
+      const audioAny = this.audio as any;
+      if (audioAny && typeof audioAny.setSinkId === 'function') {
+        await audioAny.setSinkId(deviceId);
+        applied = true;
+      }
+    } catch (err) {
+      console.warn('HTMLAudioElement setSinkId warning:', err);
+    }
+    return applied;
+  }
+
+  public getCurrentSinkId(): string {
+    return this.currentSinkId;
+  }
+
+  // Initializes Web Audio pipeline safely on user gesture without pre-buffering stale Icecast chunks
   public warmUp(streamUrl?: string) {
     try {
+      if (streamUrl) {
+        this.lastStreamUrl = streamUrl;
+      }
       if (!this.isInitialized) {
         this.init();
-      }
-      if (this.audio && streamUrl) {
-        if (!this.audio.src || this.audio.src === window.location.href) {
-          this.audio.src = streamUrl;
-          this.audio.preload = 'auto';
-          this.audio.load();
-        }
       }
     } catch (e) {
       console.warn('Warmup notice:', e);
@@ -331,7 +440,7 @@ class AudioEngine {
 
   public setNitro(active: boolean) {
     if (this.nitroGain && this.ctx) {
-      const targetGain = active ? 1.4 : 1.0;
+      const targetGain = active ? 1.22 : 1.0;
       this.nitroGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.08);
     }
   }
@@ -397,7 +506,7 @@ class AudioEngine {
 
     this.currentEqTilt = { low: lowVal, mid: midVal, high: highVal, reverb: reverbWet };
 
-    if (!this.ctx) return;
+    if (!this.ctx || this.pureStreamMode) return;
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -419,8 +528,8 @@ class AudioEngine {
       this.highFilter.gain.setTargetAtTime(highVal, t, 0.06);
     }
     if (this.dryGain && this.reverbWetGain) {
-      const clampedWet = Math.max(0, Math.min(0.85, reverbWet));
-      this.dryGain.gain.setTargetAtTime(1.0 - clampedWet * 0.25, t, 0.08);
+      const clampedWet = Math.max(0, Math.min(0.65, reverbWet));
+      this.dryGain.gain.setTargetAtTime(1.0 - clampedWet * 0.3, t, 0.08);
       this.reverbWetGain.gain.setTargetAtTime(clampedWet, t, 0.08);
     }
   }

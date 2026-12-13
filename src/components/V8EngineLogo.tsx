@@ -6,36 +6,42 @@ interface Props {
 }
 
 export const V8EngineLogo: React.FC<Props> = ({ isPlaying, isNitro }) => {
+  const strokeDuration = isNitro ? '0.24s' : '0.46s';
+  const cycleDuration = isNitro ? '0.48s' : '0.92s';
   const rumbleDuration = isNitro ? '0.09s' : '0.18s';
-  const puffDuration = isNitro ? '0.85s' : isPlaying ? '1.35s' : '2.4s';
+  const puffDuration = isNitro ? '0.75s' : isPlaying ? '1.2s' : '2.6s';
 
   return (
     <div
-      className="relative flex items-center justify-center w-14 h-11 sm:w-16 sm:h-12 shrink-0 select-none"
+      className="relative flex items-center justify-center w-20 h-16 sm:w-24 sm:h-[72px] shrink-0 select-none"
       aria-hidden="true"
       title={
         isNitro
-          ? 'Motor V8 Turbo Nitro Ativo'
+          ? 'Motor V8 Ciclo Otto Turbo Nitro em Potência Máxima'
           : isPlaying
-          ? 'Motor V8 em Funcionamento'
-          : 'Logotipo Motor V8 Intercontinental'
+          ? 'Motor V8 Ciclo Otto em Funcionamento'
+          : 'Logotipo Motor V8 Ciclo Otto'
       }
     >
-      {/* Animated Exhaust Smoke Puffs rising from exhaust tips */}
-      <div className="absolute -right-1 top-0.5 w-8 h-8 pointer-events-none overflow-visible">
+      {/* Exhaust smoke rising from twin exhaust pipes */}
+      <div className="absolute -right-1 top-0 w-9 h-9 pointer-events-none overflow-visible">
         <span
-          className={`exhaust-smoke-puff absolute left-1 bottom-2 w-2.5 h-2.5 rounded-full blur-[1px] ${
+          className={`exhaust-smoke-puff absolute left-1 bottom-2.5 w-3 h-3 rounded-full blur-[1px] ${
             isNitro
-              ? 'bg-gradient-to-tr from-orange-500/80 via-amber-300/70 to-slate-200/60'
-              : 'bg-slate-200/70'
+              ? 'bg-gradient-to-tr from-orange-500/85 via-amber-300/75 to-slate-200/65'
+              : isPlaying
+              ? 'bg-slate-200/80'
+              : 'bg-slate-300/45'
           }`}
           style={{ animationDuration: puffDuration, animationDelay: '0s' }}
         />
         <span
-          className={`exhaust-smoke-puff absolute left-2.5 bottom-3 w-3 h-3 rounded-full blur-[1.5px] ${
+          className={`exhaust-smoke-puff absolute left-3 bottom-3.5 w-3.5 h-3.5 rounded-full blur-[1.5px] ${
             isNitro
-              ? 'bg-gradient-to-tr from-red-500/75 via-amber-200/65 to-slate-300/55'
-              : 'bg-cyan-100/60'
+              ? 'bg-gradient-to-tr from-red-500/80 via-amber-200/70 to-slate-300/60'
+              : isPlaying
+              ? 'bg-cyan-100/70'
+              : 'bg-slate-300/35'
           }`}
           style={{
             animationDuration: puffDuration,
@@ -43,7 +49,9 @@ export const V8EngineLogo: React.FC<Props> = ({ isPlaying, isNitro }) => {
           }}
         />
         <span
-          className="exhaust-smoke-puff absolute left-0.5 bottom-2.5 w-2 h-2 rounded-full bg-slate-300/65 blur-[1px]"
+          className={`exhaust-smoke-puff absolute left-0.5 bottom-3 w-2.5 h-2.5 rounded-full blur-[1px] ${
+            isPlaying ? 'bg-slate-200/75' : 'bg-slate-300/35'
+          }`}
           style={{
             animationDuration: puffDuration,
             animationDelay: `calc(${puffDuration} * 0.66)`,
@@ -51,106 +59,201 @@ export const V8EngineLogo: React.FC<Props> = ({ isPlaying, isNitro }) => {
         />
       </div>
 
-      {/* Engine Block SVG */}
+      {/* Crisp High-Detail Cutaway Otto-Cycle V8 Engine SVG */}
       <svg
-        viewBox="0 0 80 62"
-        className={`w-full h-full drop-shadow-[0_2px_8px_rgba(0,240,255,0.35)] ${
+        viewBox="0 0 112 84"
+        shapeRendering="geometricPrecision"
+        className={`w-full h-full drop-shadow-[0_3px_10px_rgba(0,240,255,0.42)] ${
           isPlaying ? 'engine-rumble' : ''
         }`}
         style={isPlaying ? { animationDuration: rumbleDuration } : undefined}
       >
         <defs>
-          <linearGradient id="v8Chrome" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#f8fafc" />
-            <stop offset="45%" stopColor="#94a3b8" />
-            <stop offset="100%" stopColor="#334155" />
+          <linearGradient id="ottoChrome" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="45%" stopColor="#cbd5e1" />
+            <stop offset="100%" stopColor="#475569" />
           </linearGradient>
-          <linearGradient id="v8Block" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#475569" />
+          <linearGradient id="ottoBlock" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#334155" />
             <stop offset="55%" stopColor="#1e293b" />
-            <stop offset="100%" stopColor="#0f172a" />
+            <stop offset="100%" stopColor="#090d16" />
           </linearGradient>
-          <linearGradient id="v8GlowAccent" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor={isNitro ? '#ef4444' : '#00f0ff'} />
-            <stop offset="100%" stopColor={isNitro ? '#fbbf24' : '#38bdf8'} />
+          <linearGradient id="ottoPistonMetal" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#94a3b8" />
+            <stop offset="50%" stopColor="#f8fafc" />
+            <stop offset="100%" stopColor="#64748b" />
           </linearGradient>
+          <radialGradient id="ottoSparkCore" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="45%" stopColor={isNitro ? '#fb7185' : '#fde047'} />
+            <stop offset="100%" stopColor={isNitro ? '#ef4444' : '#f97316'} stopOpacity="0" />
+          </radialGradient>
         </defs>
 
-        {/* Twin Exhaust Manifold Pipes exiting top-right */}
+        {/* Twin Chrome Exhaust Headers */}
         <path
-          d="M46 25 C56 24, 60 18, 67 13"
+          d="M72 28 C84 26, 91 18, 99 12"
           fill="none"
-          stroke="url(#v8Chrome)"
-          strokeWidth="4.2"
+          stroke="url(#ottoChrome)"
+          strokeWidth="5"
           strokeLinecap="round"
         />
         <path
-          d="M48 33 C58 32, 63 26, 70 21"
+          d="M74 37 C86 35, 93 27, 102 21"
           fill="none"
-          stroke="url(#v8Chrome)"
-          strokeWidth="4.2"
+          stroke="url(#ottoChrome)"
+          strokeWidth="5"
           strokeLinecap="round"
         />
-        {/* Exhaust tips + subtle flame core when playing/nitro */}
-        <ellipse cx="67.5" cy="12.5" rx="2.2" ry="1.6" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1" />
-        <ellipse cx="70.5" cy="20.5" rx="2.2" ry="1.6" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1" />
+        <ellipse cx="99.5" cy="11.5" rx="2.8" ry="2" fill="#090d16" stroke="#f8fafc" strokeWidth="1.2" />
+        <ellipse cx="102.5" cy="20.5" rx="2.8" ry="2" fill="#090d16" stroke="#f8fafc" strokeWidth="1.2" />
         {(isPlaying || isNitro) && (
           <>
-            <circle cx="68.5" cy="11.5" r={isNitro ? '2.6' : '1.4'} fill={isNitro ? '#fb923c' : '#38bdf8'} opacity="0.85" />
-            <circle cx="71.5" cy="19.5" r={isNitro ? '2.6' : '1.4'} fill={isNitro ? '#fbbf24' : '#38bdf8'} opacity="0.85" />
+            <circle cx="100.5" cy="10.8" r={isNitro ? '3.4' : '1.9'} fill={isNitro ? '#fb923c' : '#38bdf8'} opacity="0.9" />
+            <circle cx="103.5" cy="19.8" r={isNitro ? '3.4' : '1.9'} fill={isNitro ? '#fde047' : '#38bdf8'} opacity="0.9" />
           </>
         )}
 
-        {/* Left & Right V-Cylinder Heads */}
-        <polygon points="10,24 26,13 33,21 17,33" fill="url(#v8Chrome)" stroke="#0f172a" strokeWidth="1.2" />
-        <polygon points="52,24 36,13 29,21 45,33" fill="url(#v8Chrome)" stroke="#0f172a" strokeWidth="1.2" />
-
-        {/* Valve cover glow strips */}
-        <line x1="14" y1="22" x2="25" y2="15" stroke="url(#v8GlowAccent)" strokeWidth="2.2" strokeLinecap="round" />
-        <line x1="48" y1="22" x2="37" y2="15" stroke="url(#v8GlowAccent)" strokeWidth="2.2" strokeLinecap="round" />
-
-        {/* Top Supercharger Blower & Intake Scoop */}
-        <rect x="23" y="8" width="16" height="9" rx="2.5" fill="url(#v8Chrome)" stroke="#0f172a" strokeWidth="1.2" />
-        <rect x="25" y="10.5" width="12" height="3.2" rx="1" fill="#0f172a" />
-        <rect x="26" y="11.3" width="10" height="1.6" rx="0.8" fill={isNitro ? '#ef4444' : '#00f0ff'} />
-
-        {/* Main V8 Crankcase Block */}
+        {/* Engine Outer Metallic Block & Cylinder Head Housing */}
         <path
-          d="M15 28 L47 28 L50 47 L42 54 L20 54 L12 47 Z"
-          fill="url(#v8Block)"
-          stroke="url(#v8Chrome)"
-          strokeWidth="1.6"
+          d="M12 20 L84 20 L88 60 L78 72 L18 72 L8 60 Z"
+          fill="url(#ottoBlock)"
+          stroke="url(#ottoChrome)"
+          strokeWidth="2.2"
         />
 
-        {/* Oil Pan Bottom */}
-        <rect x="19" y="51" width="24" height="5" rx="2" fill="#0f172a" stroke="#64748b" strokeWidth="1" />
+        {/* Supercharger / Intake Valve Rail on Top */}
+        <rect x="16" y="7" width="64" height="13" rx="3.5" fill="url(#ottoChrome)" stroke="#0f172a" strokeWidth="1.5" />
+        <rect x="21" y="10" width="54" height="5" rx="1.5" fill="#0f172a" />
+        <rect
+          x="23"
+          y="11.4"
+          width="50"
+          height="2.2"
+          rx="1"
+          fill={isNitro ? '#ef4444' : isPlaying ? '#00f0ff' : '#64748b'}
+        />
 
-        {/* Front Pulley & Timing Belt */}
-        <rect x="27" y="17" width="8" height="24" rx="3" fill="#0f172a" stroke="#94a3b8" strokeWidth="1" />
-        <circle cx="31" cy="21" r="3.6" fill="url(#v8Chrome)" stroke="#0f172a" strokeWidth="1" />
+        {/* 4 Cutaway Otto-Cycle Cylinders (1: Intake, 2: Compression, 3: Power/Spark, 4: Exhaust) */}
+        {[0, 1, 2, 3].map((idx) => {
+          const cx = 24 + idx * 16;
+          const isPhaseA = idx === 0 || idx === 3;
+          const sparkDelay =
+            idx === 0
+              ? '0s'
+              : idx === 2
+              ? `calc(${cycleDuration} * 0.25)`
+              : idx === 3
+              ? `calc(${cycleDuration} * 0.5)`
+              : `calc(${cycleDuration} * 0.75)`;
+
+          return (
+            <g key={idx}>
+              {/* Cylinder Bore Wall */}
+              <rect
+                x={cx - 6.2}
+                y="23"
+                width="12.4"
+                height="29"
+                rx="2"
+                fill="#050912"
+                stroke="#64748b"
+                strokeWidth="1.3"
+              />
+
+              {/* Spark Plug Tip at Top of Cylinder */}
+              <rect x={cx - 1.5} y="19" width="3" height="4.5" fill="#e2e8f0" stroke="#0f172a" strokeWidth="0.7" />
+
+              {/* Otto Combustion Flash (Fires in 4-stroke firing order 1-3-4-2 when running) */}
+              {isPlaying && (
+                <ellipse
+                  cx={cx}
+                  cy="27"
+                  rx="4.8"
+                  ry="4"
+                  fill="url(#ottoSparkCore)"
+                  className="otto-spark"
+                  style={{
+                    animationDuration: cycleDuration,
+                    animationDelay: sparkDelay,
+                  }}
+                />
+              )}
+
+              {/* Moving Piston & Connecting Rod */}
+              <g
+                className={isPlaying ? (isPhaseA ? 'otto-piston-a' : 'otto-piston-b') : ''}
+                style={
+                  isPlaying
+                    ? {
+                        animationDuration: strokeDuration,
+                        animationDelay: isPhaseA ? '0s' : `calc(${strokeDuration} * 0.15)`,
+                      }
+                    : {
+                        transform: idx % 2 === 0 ? 'translateY(-3px)' : 'translateY(3px)',
+                      }
+                }
+              >
+                {/* Connecting Rod */}
+                <line
+                  x1={cx}
+                  y1="38"
+                  x2={cx}
+                  y2="54"
+                  stroke="#cbd5e1"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                {/* Piston Head + Compression Rings */}
+                <rect
+                  x={cx - 5}
+                  y="30"
+                  width="10"
+                  height="9"
+                  rx="1.5"
+                  fill="url(#ottoPistonMetal)"
+                  stroke="#0f172a"
+                  strokeWidth="1"
+                />
+                <line x1={cx - 4.5} y1="32.5" x2={cx + 4.5} y2="32.5" stroke="#0f172a" strokeWidth="0.9" />
+                <line x1={cx - 4.5} y1="34.5" x2={cx + 4.5} y2="34.5" stroke="#0f172a" strokeWidth="0.9" />
+                <circle cx={cx} cy="37" r="1.2" fill="#0f172a" />
+              </g>
+            </g>
+          );
+        })}
+
+        {/* Bottom Crankcase Sump + Rotating Crankshaft Bar & Timing Pulley */}
+        <rect x="16" y="54" width="64" height="14" rx="4" fill="#0b1120" stroke="#94a3b8" strokeWidth="1.4" />
+        <line x1="20" y1="61" x2="76" y2="61" stroke="#64748b" strokeWidth="2.2" strokeLinecap="round" />
+
+        {/* Left Spinning Crank Pulley */}
         <g
           className={isPlaying ? 'animate-spin' : ''}
           style={{
-            transformOrigin: '31px 39px',
-            animationDuration: isNitro ? '0.4s' : '0.9s',
+            transformOrigin: '24px 61px',
+            animationDuration: isNitro ? '0.32s' : '0.7s',
           }}
         >
-          <circle cx="31" cy="39" r="6.8" fill="url(#v8Chrome)" stroke="#0f172a" strokeWidth="1.2" />
-          <line x1="31" y1="33" x2="31" y2="45" stroke="#0f172a" strokeWidth="1.5" />
-          <line x1="25" y1="39" x2="37" y2="39" stroke="#0f172a" strokeWidth="1.5" />
-          <circle cx="31" cy="39" r="2.2" fill={isNitro ? '#fbbf24' : '#00f0ff'} />
+          <circle cx="24" cy="61" r="6" fill="url(#ottoChrome)" stroke="#0f172a" strokeWidth="1.2" />
+          <line x1="24" y1="56" x2="24" y2="66" stroke="#0f172a" strokeWidth="1.5" />
+          <line x1="19" y1="61" x2="29" y2="61" stroke="#0f172a" strokeWidth="1.5" />
+          <circle cx="24" cy="61" r="2" fill={isNitro ? '#fbbf24' : '#00f0ff'} />
         </g>
 
-        {/* V8 Badge on Block Side */}
+        {/* Crisp V8 Badge */}
+        <rect x="44" y="56" width="28" height="10" rx="2.5" fill="#020617" stroke={isNitro ? '#fbbf24' : '#00f0ff'} strokeWidth="1" />
         <text
-          x="17.5"
-          y="44"
-          fontSize="7.5"
+          x="58"
+          y="63.6"
+          textAnchor="middle"
+          fontSize="7"
           fontWeight="900"
           fontFamily="Orbitron, monospace"
           fill={isNitro ? '#fbbf24' : '#00f0ff'}
         >
-          V8
+          V8 OTTO
         </text>
       </svg>
     </div>

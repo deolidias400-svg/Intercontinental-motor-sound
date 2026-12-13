@@ -67,9 +67,16 @@ export const NowPlayingCard: React.FC<Props> = ({
     return engineDur > 0 ? engineDur : (currentTrack.duration || 180);
   });
   const [hoverPosition, setHoverPosition] = useState<number | null>(null);
+  const [coverImgError, setCoverImgError] = useState(false);
+  const [artistImgError, setArtistImgError] = useState(false);
   const progressBarRef = useRef<HTMLDivElement>(null);
   const toastTimeoutRef = useRef<number | null>(null);
   const pulseTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCoverImgError(false);
+    setArtistImgError(false);
+  }, [currentTrack.coverUrl, currentTrack.artistImageUrl]);
 
   useEffect(() => {
     return () => {
@@ -372,29 +379,44 @@ export const NowPlayingCard: React.FC<Props> = ({
                 boxShadow: `0 8px 24px rgba(0,0,0,0.8), 0 0 15px ${trackColor}44`,
               }}
             >
+              {currentTrack.coverUrl && !coverImgError && (
+                <>
+                  <img
+                    src={currentTrack.coverUrl}
+                    alt={`Capa do álbum ${currentTrack.album || currentTrack.title}`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setCoverImgError(true)}
+                    className="absolute inset-0 w-full h-full object-cover z-0"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/45 z-[1]" />
+                </>
+              )}
+
               {/* Sleeve corner badge */}
-              <div className="flex justify-between items-center text-[8px] font-mono-tech font-black">
-                <span className="px-1 py-0.5 rounded bg-black/60 text-white border border-white/20">
+              <div className="flex justify-between items-center text-[8px] font-mono-tech font-black relative z-10">
+                <span className="px-1 py-0.5 rounded bg-black/75 text-white border border-white/25">
                   {currentTrack.year || 2024}
                 </span>
-                <Disc3 className={`w-3.5 h-3.5 ${isPlaying ? 'text-cyan-300 animate-spin' : 'text-gray-400'}`} />
+                <Disc3 className={`w-3.5 h-3.5 ${isPlaying ? 'text-cyan-300 animate-spin' : 'text-gray-300'}`} />
               </div>
 
-              {/* Center icon / stylized artwork */}
-              <div className="flex flex-col items-center justify-center my-auto">
-                <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-transform group-hover:scale-110"
-                  style={{ background: trackColor, color: '#000000' }}
-                >
-                  <Music2 className="w-5 h-5 font-black" />
+              {/* Center icon / stylized artwork when no cover photo */}
+              {(!currentTrack.coverUrl || coverImgError) && (
+                <div className="flex flex-col items-center justify-center my-auto relative z-10">
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-transform group-hover:scale-110"
+                    style={{ background: trackColor, color: '#000000' }}
+                  >
+                    <Music2 className="w-5 h-5 font-black" />
+                  </div>
+                  <span className="text-[8px] font-black font-mono-tech text-white uppercase tracking-wider mt-1 text-center line-clamp-1">
+                    {currentTrack.album || 'Motor Sound'}
+                  </span>
                 </div>
-                <span className="text-[8px] font-black font-mono-tech text-white uppercase tracking-wider mt-1 text-center line-clamp-1">
-                  {currentTrack.album || 'Motor Sound'}
-                </span>
-              </div>
+              )}
 
               {/* Bottom GPU-animated audio wave bars */}
-              <div className="flex items-end justify-center gap-1 h-3.5">
+              <div className="flex items-end justify-center gap-1 h-3.5 relative z-10 mt-auto">
                 {Array.from({ length: 9 }).map((_, i) => (
                   <div
                     key={i}
@@ -445,8 +467,21 @@ export const NowPlayingCard: React.FC<Props> = ({
               </div>
 
               {/* METADADOS CLAROS: ARTISTA E ÁLBUM PARA OS OUVINTES */}
-              <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs sm:text-sm font-mono-tech mt-1 bg-[#001026]/80 px-3 py-1.5 rounded-lg border border-[#003875]">
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center flex-wrap gap-x-4 gap-y-1.5 text-xs sm:text-sm font-mono-tech mt-1 bg-[#001026]/80 px-3 py-2 rounded-lg border border-[#003875]">
+                <div className="flex items-center gap-2">
+                  {(currentTrack.artistImageUrl && !artistImgError) || (currentTrack.coverUrl && !coverImgError) ? (
+                    <img
+                      src={
+                        currentTrack.artistImageUrl && !artistImgError
+                          ? currentTrack.artistImageUrl
+                          : currentTrack.coverUrl!
+                      }
+                      alt={currentTrack.artist}
+                      referrerPolicy="no-referrer"
+                      onError={() => setArtistImgError(true)}
+                      className="w-7 h-7 rounded-full object-cover border border-cyan-300 shadow-sm shrink-0"
+                    />
+                  ) : null}
                   <span className="text-amber-400 font-bold uppercase text-[10px]">ARTISTA:</span>
                   <strong className="text-cyan-300 font-black flex items-center gap-1">
                     {currentTrack.artist}
