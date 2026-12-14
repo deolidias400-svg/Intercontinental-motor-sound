@@ -23,6 +23,11 @@ import {
   subscribeGlobalListenerStats,
   upsertListenerSession,
 } from './utils/listenerStatsService';
+import {
+  classifyTrackByMetadata,
+  DetectedMusicStyle,
+  refineClassificationWithAudio,
+} from './utils/musicClassifier';
 import androidImg from './assets/images/android_presenter_1791154832821.jpg';
 
 import {
@@ -79,6 +84,29 @@ export default function App() {
     artist: 'Motor Sound All-Stars',
     album: 'Disco Master V8 / Edição Especial',
   }));
+  const [autoThemeEnabled, setAutoThemeEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('cockpit-auto-theme');
+    return saved !== 'false';
+  });
+  const [detectedStyle, setDetectedStyle] = useState<DetectedMusicStyle>(() =>
+    classifyTrackByMetadata({
+      ...TRACK_CATALOG[0],
+      title: 'Intercontinental V8 Speed Anthem',
+      artist: 'Motor Sound All-Stars',
+      album: 'Disco Master V8 / Edição Especial',
+    })
+  );
+  const detectedStyleRef = useRef<DetectedMusicStyle>(detectedStyle);
+  const currentThemeRef = useRef<CockpitTheme>(currentTheme);
+  const autoThemeEnabledRef = useRef<boolean>(autoThemeEnabled);
+  const audioAvgRef = useRef<{ bass: number; mid: number; high: number; samples: number }>({
+    bass: 0,
+    mid: 0,
+    high: 0,
+    samples: 0,
+  });
+  const lastAutoAudioCheckRef = useRef<number>(0);
+  const lastAutoStyleKeyRef = useRef<string>('');
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(getStoredPreferences());
   const [ignitionEvent, setIgnitionEvent] = useState<{
     id: number;
@@ -142,6 +170,32 @@ export default function App() {
     };
   }, []);
 
+  // Sync refs for telemetry loop
+  useEffect(() => {
+    detectedStyleRef.current = detectedStyle;
+  }, [detectedStyle]);
+
+  useEffect(() => {
+    currentThemeRef.current = currentTheme;
+  }, [currentTheme]);
+
+  useEffect(() => {
+    autoThemeEnabledRef.current = autoThemeEnabled;
+  }, [autoThemeEnabled]);
+
+  const applyAdaptiveThemeColors = useCallback((theme: CockpitTheme, hue?: number) => {
+    setCurrentTheme(theme);
+    if (theme === 'default') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+    localStorage.setItem('cockpit-theme', theme);
+    if (typeof hue === 'number') {
+      setThemeHue(hue);
+    }
+  }, []);
+
   // Restore saved theme & layout on initial mount
   useEffect(() => {
     const savedTheme = localStorage.getItem('cockpit-theme') as CockpitTheme | null;
@@ -167,6 +221,43 @@ export default function App() {
       setLayoutMode(THEME_LAYOUT_MAP[savedTheme]);
     }
   }, []);
+
+  // Classificação automática inteligente por metadados da faixa + mudança de cor adaptativa
+  useEffect(() => {
+    const metaStyle = classifyTrackByMetadata(currentTrack, customAudioName);
+    setDetectedStyle(metaStyle);
+    detectedStyleRef.current = metaStyle;
+
+    // Reset rolling acoustic window on new track
+    audioAvgRef.current = { bass: 0, mid: 0, high: 0, samples: 0 };
+    lastAutoAudioCheckRef.current = 0;
+
+    if (!autoThemeEnabled) return;
+
+    const trackKey = `${(currentTrack.artist || '').trim().toLowerCase()}::${(customAudioName || currentTrack.title || '').trim().toLowerCase()}::${metaStyle.id}`;
+    const isInitialPlaceholder =
+      (currentTrack.artist || '').toLowerCase().includes('motor sound') &&
+      metaStyle.id === 'POP';
+
+    if (isInitialPlaceholder) return;
+
+    if (currentThemeRef.current !== metaStyle.recommendedTheme) {
+      applyAdaptiveThemeColors(metaStyle.recommendedTheme, metaStyle.recommendedHue);
+      if (lastAutoStyleKeyRef.current !== trackKey) {
+        lastAutoStyleKeyRef.current = trackKey;
+        showShortcutToast(`IA DETECTOU: ${metaStyle.shortLabel} • Cor ${metaStyle.colorLabel}`);
+      }
+    } else if (lastAutoStyleKeyRef.current !== trackKey) {
+      lastAutoStyleKeyRef.current = trackKey;
+      setThemeHue(metaStyle.recommendedHue);
+    }
+  }, [
+    currentTrack,
+    customAudioName,
+    autoThemeEnabled,
+    applyAdaptiveThemeColors,
+    showShortcutToast,
+  ]);
 
   const handleLookupTrackInfo = useCallback(
     async (overrideTrack?: Track, forceRefresh = false) => {
@@ -244,7 +335,7 @@ export default function App() {
     [currentTrack, customAudioName, currentStation.name]
   );
 
-  // Busca automática de foto do artista e capa do álbum (sem chamar Gemini) quando a faixa muda
+  // Busca automática de foto do artista, capa do álbum e biografia (sem chamar Gemini) quando a faixa muda
   useEffect(() => {
     const title = (customAudioName || currentTrack.title || '').trim();
     const artist = (currentTrack.artist || '').trim();
@@ -253,7 +344,7 @@ export default function App() {
     }
     const key = `${artist.toLowerCase()}::${title.toLowerCase()}`;
     if (artworkAttemptedRef.current.has(key)) return;
-    if (currentTrack.coverUrl && currentTrack.artistImageUrl) return;
+    if (currentTrack.coverUrl && currentTrack.artistImageUrl && currentTrack.listenerInfo) return;
 
     artworkAttemptedRef.current.add(key);
     let cancelled = false;
@@ -262,7 +353,7 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((art) => {
         if (cancelled || !art) return;
-        if (!art.coverUrl && !art.artistImageUrl && !art.album) return;
+        if (!art.coverUrl && !art.artistImageUrl && !art.album && !art.artistBio) return;
         setCurrentTrack((prev) => {
           if ((prev.artist || '').trim().toLowerCase() !== artist.toLowerCase()) return prev;
           return {
@@ -270,10 +361,13 @@ export default function App() {
             coverUrl: art.coverUrl || prev.coverUrl,
             artistImageUrl: art.artistImageUrl || prev.artistImageUrl,
             album:
-              art.album && (!prev.album || prev.album.includes('Rádio Ao Vivo'))
+              art.album && (!prev.album || prev.album.includes('Rádio Ao Vivo') || prev.album.includes('Transmissão Ao Vivo'))
                 ? art.album
                 : prev.album,
             year: art.year || prev.year,
+            genre: art.genre || prev.genre,
+            listenerInfo: prev.listenerInfo || art.artistBio || prev.listenerInfo,
+            trivia: prev.trivia || art.artistBio || prev.trivia,
           };
         });
       })
@@ -282,9 +376,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack.artist, currentTrack.title, currentTrack.coverUrl, currentTrack.artistImageUrl, customAudioName]);
+  }, [currentTrack.artist, currentTrack.title, currentTrack.coverUrl, currentTrack.artistImageUrl, currentTrack.listenerInfo, customAudioName]);
 
-  // Polling de metadados do streaming ao vivo (nome da música, cantor, disco e fotos)
+  // Polling de metadados do streaming ao vivo (nome da música, cantor, disco, fotos e bio)
   useEffect(() => {
     let isCancelled = false;
 
@@ -307,26 +401,42 @@ export default function App() {
 
           setCurrentTrack((prev) => {
             if (customAudioName) return prev;
+            const prevIsGeneric =
+              prev.artist.toLowerCase().includes('motor sound') ||
+              prev.artist.toLowerCase().includes('intercontinental');
+            if (data.isRealStreamMetadata === false && !prevIsGeneric) {
+              return prev;
+            }
+
+            const trackChanged = prev.title !== data.title || prev.artist !== data.artist;
             const changed =
-              prev.title !== data.title ||
-              prev.artist !== data.artist ||
+              trackChanged ||
               (data.album && prev.album !== data.album) ||
               (data.coverUrl && prev.coverUrl !== data.coverUrl) ||
-              (data.artistImageUrl && prev.artistImageUrl !== data.artistImageUrl);
+              (data.artistImageUrl && prev.artistImageUrl !== data.artistImageUrl) ||
+              (data.artistBio && prev.listenerInfo !== data.artistBio);
             if (!changed && (!cachedInfo || prev.album === cachedInfo.album)) return prev;
+
             return {
               ...prev,
               title: data.title,
               artist: cachedInfo?.artist || data.artist,
-              album: cachedInfo?.album || data.album || prev.album,
-              year: cachedInfo?.year || data.year || prev.year,
-              coverUrl: cachedInfo?.coverUrl || data.coverUrl || prev.coverUrl,
-              artistImageUrl: cachedInfo?.artistImageUrl || data.artistImageUrl || prev.artistImageUrl,
+              album: cachedInfo?.album || data.album || (trackChanged ? 'Transmissão Ao Vivo • Rádio V8' : prev.album),
+              year: cachedInfo?.year || data.year || (trackChanged ? undefined : prev.year),
+              coverUrl: cachedInfo?.coverUrl || data.coverUrl || (trackChanged ? undefined : prev.coverUrl),
+              artistImageUrl:
+                cachedInfo?.artistImageUrl || data.artistImageUrl || (trackChanged ? undefined : prev.artistImageUrl),
               genre: data.genre || prev.genre,
               bitrate: data.bitrate || prev.bitrate,
-              listenerInfo: cachedInfo?.listenerInfo || prev.listenerInfo,
-              trivia: cachedInfo?.listenerInfo || prev.trivia,
-              groundingSources: cachedInfo?.sources || prev.groundingSources,
+              listenerInfo:
+                cachedInfo?.listenerInfo ||
+                data.artistBio ||
+                (trackChanged ? undefined : prev.listenerInfo),
+              trivia:
+                cachedInfo?.listenerInfo ||
+                data.artistBio ||
+                (trackChanged ? undefined : prev.trivia),
+              groundingSources: cachedInfo?.sources || (trackChanged ? undefined : prev.groundingSources),
             };
           });
         }
@@ -468,6 +578,11 @@ export default function App() {
   }, []);
 
   const handleSelectTheme = (theme: CockpitTheme) => {
+    if (autoThemeEnabledRef.current) {
+      setAutoThemeEnabled(false);
+      localStorage.setItem('cockpit-auto-theme', 'false');
+      showShortcutToast('Tema manual ativado (Cor Auto IA pausada)');
+    }
     setCurrentTheme(theme);
     if (theme === 'default') {
       document.documentElement.removeAttribute('data-theme');
@@ -480,6 +595,37 @@ export default function App() {
     setLayoutMode(nextLayout);
     localStorage.setItem('cockpit-layout', nextLayout);
   };
+
+  const handleToggleAutoTheme = useCallback(() => {
+    setAutoThemeEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem('cockpit-auto-theme', String(next));
+      if (next) {
+        const currentStyle = detectedStyleRef.current;
+        applyAdaptiveThemeColors(currentStyle.recommendedTheme, currentStyle.recommendedHue);
+        showShortcutToast(`COR AUTO IA ATIVADA: ${currentStyle.shortLabel} (${currentStyle.colorLabel})`);
+      } else {
+        showShortcutToast('COR AUTO IA PAUSADA (Tema Manual)');
+      }
+      return next;
+    });
+  }, [applyAdaptiveThemeColors, showShortcutToast]);
+
+  const handleApplyDetectedStyleProfile = useCallback(() => {
+    const profileId = detectedStyleRef.current.recommendedProfileId;
+    const target = DRIVE_PROFILES.find((p) => p.id === profileId);
+    if (target) {
+      audioEngine.init();
+      setCurrentProfile(target);
+      audioEngine.setEqualizer(target.lowGain, target.midGain, target.highGain, {
+        subBass: target.subBassGain,
+        presence: target.presenceGain,
+        reverbWet: target.reverbWet,
+        presetId: target.id,
+      });
+      showShortcutToast(`EQ AJUSTADO PARA ${detectedStyleRef.current.shortLabel}: ${target.label}`);
+    }
+  }, [showShortcutToast]);
 
   const handleSelectLayout = (mode: PlayerLayoutMode) => {
     setLayoutMode(mode);
@@ -547,13 +693,50 @@ export default function App() {
         hp: isNitro ? 140 : 100,
         isNitro,
       });
+
+      // Amostragem acústica suave (~4.5s) para detectar estilo por energia sonora quando metadado é genérico
+      const buf = audioAvgRef.current;
+      if (buf.samples === 0) {
+        buf.bass = calcBass;
+        buf.mid = calcMid;
+        buf.high = calcHigh;
+      } else {
+        buf.bass = buf.bass * 0.9 + calcBass * 0.1;
+        buf.mid = buf.mid * 0.9 + calcMid * 0.1;
+        buf.high = buf.high * 0.9 + calcHigh * 0.1;
+      }
+      buf.samples += 1;
+
+      const now = Date.now();
+      if (buf.samples >= 45 && now - lastAutoAudioCheckRef.current >= 4500) {
+        lastAutoAudioCheckRef.current = now;
+        const refined = refineClassificationWithAudio(detectedStyleRef.current, buf, true);
+        if (
+          refined.id !== detectedStyleRef.current.id ||
+          refined.source !== detectedStyleRef.current.source ||
+          refined.reason !== detectedStyleRef.current.reason
+        ) {
+          const styleChanged = refined.id !== detectedStyleRef.current.id;
+          detectedStyleRef.current = refined;
+          setDetectedStyle(refined);
+
+          if (
+            autoThemeEnabledRef.current &&
+            styleChanged &&
+            currentThemeRef.current !== refined.recommendedTheme
+          ) {
+            applyAdaptiveThemeColors(refined.recommendedTheme, refined.recommendedHue);
+            showShortcutToast(`SOM AO VIVO: ${refined.shortLabel} • Cor ${refined.colorLabel}`);
+          }
+        }
+      }
     };
 
     updateTelemetry();
     const intervalId = window.setInterval(updateTelemetry, 80);
 
     return () => window.clearInterval(intervalId);
-  }, [isPlaying, isNitro, currentProfile, currentTrack.bpm, volume]);
+  }, [isPlaying, isNitro, currentProfile, currentTrack.bpm, volume, applyAdaptiveThemeColors, showShortcutToast]);
 
   // Pre-aquecer a conexão do streaming para que o botão de ignição toque instantaneamente
   useEffect(() => {
@@ -608,30 +791,27 @@ export default function App() {
     }));
   }, []);
 
-  // Audio Playback Handlers - Ignição Instantânea
-  const handlePlay = useCallback((trackToPlay?: Track, origin?: { x: number; y: number }) => {
-    audioEngine.init();
-    const audioEl = audioEngine.getAudioElement();
-    if (!audioEl) return;
+  const playAttemptIdRef = useRef<number>(0);
 
+  // Audio Playback Handlers - Ignição Instantânea via Proxy Same-Origin + Fallback Direto
+  const handlePlay = useCallback(async (trackToPlay?: Track, origin?: { x: number; y: number }) => {
+    const attemptId = ++playAttemptIdRef.current;
+    audioEngine.init();
     triggerV8Ignition(origin);
     setIsConnecting(true);
 
     const targetTrack = trackToPlay || currentTrack;
+    let neededSrc = currentStation.url || targetTrack.url;
     if (trackToPlay) {
       setCustomAudioName(null);
       setCurrentTrack(trackToPlay);
-      if (audioEl.src !== trackToPlay.url) {
-        audioEngine.setStreamSource(trackToPlay.url);
-      }
+      neededSrc = trackToPlay.url;
+    } else if (customAudioName) {
+      neededSrc = targetTrack.url;
     } else {
-      const neededSrc = targetTrack.url || currentStation.url;
-      if (!audioEl.src || audioEl.src === window.location.href || audioEl.src !== neededSrc) {
-        audioEngine.setStreamSource(neededSrc);
-      }
+      neededSrc = currentStation.url || targetTrack.url;
     }
 
-    audioEngine.setPlaybackIntent(true);
     audioEngine.setVolume(volume / 100);
     audioEngine.setEqualizer(currentProfile.lowGain, currentProfile.midGain, currentProfile.highGain, {
       subBass: currentProfile.subBassGain,
@@ -641,54 +821,49 @@ export default function App() {
     });
     audioEngine.setNitro(isNitro);
 
-    const playPromise = audioEl.play();
-    if (playPromise !== undefined) {
-      playPromise
-        .then(() => {
-          setIsPlaying(true);
-          setIsConnecting(false);
-          recordPlayInHistory(targetTrack);
-        })
-        .catch((err) => {
-          console.warn('Play error, retrying unmuted:', err);
-          audioEl.muted = false;
-          audioEl.play()
-            .then(() => {
-              setIsPlaying(true);
-              setIsConnecting(false);
-              recordPlayInHistory(targetTrack);
-            })
-            .catch(() => {
-              audioEngine.setPlaybackIntent(false);
-              setIsConnecting(false);
-            });
-        });
-    } else {
+    const result = await audioEngine.startPlayback(neededSrc);
+    if (attemptId !== playAttemptIdRef.current) {
+      return;
+    }
+
+    if (result.ok) {
       setIsPlaying(true);
       setIsConnecting(false);
       recordPlayInHistory(targetTrack);
+    } else {
+      setIsPlaying(false);
+      setIsConnecting(false);
+      showShortcutToast('⚠️ Não foi possível iniciar a rádio. Tente novamente.');
+      console.warn('Playback failed:', result.error);
     }
-  }, [currentTrack, currentStation.url, volume, currentProfile, isNitro, recordPlayInHistory, triggerV8Ignition]);
+  }, [
+    currentTrack,
+    currentStation.url,
+    customAudioName,
+    volume,
+    currentProfile,
+    isNitro,
+    recordPlayInHistory,
+    triggerV8Ignition,
+    showShortcutToast,
+  ]);
 
   const handleStop = useCallback(() => {
-    audioEngine.setPlaybackIntent(false);
-    const audioEl = audioEngine.getAudioElement();
-    if (audioEl) {
-      audioEl.pause();
-    }
+    playAttemptIdRef.current += 1;
+    audioEngine.stopPlayback();
     setIsPlaying(false);
     setIsConnecting(false);
   }, []);
 
   const handleTogglePlay = useCallback((origin?: { x: number; y: number }) => {
-    if (isPlaying) {
+    if (isPlaying || isConnecting) {
       audioEngine.playEngineShutdownSound();
       handleStop();
     } else {
       audioEngine.playIgnitionSound();
       handlePlay(undefined, origin);
     }
-  }, [isPlaying, handlePlay, handleStop]);
+  }, [isPlaying, isConnecting, handlePlay, handleStop]);
 
   const handleNextTrack = useCallback(() => {
     const curIdx = TRACK_CATALOG.findIndex((t) => t.id === currentTrack.id);
@@ -800,12 +975,23 @@ export default function App() {
   const handleSelectStation = (station: RadioStation) => {
     setCurrentStation(station);
     setCustomAudioName(null);
+    setCurrentTrack((prev) => ({
+      ...prev,
+      url: station.url,
+    }));
     audioEngine.setStreamSource(station.url);
 
-    const audioEl = audioEngine.getAudioElement();
-    if (audioEl && isPlaying) {
-      audioEngine.setPlaybackIntent(true);
-      audioEl.play().catch((e) => console.warn(e));
+    if (isPlaying) {
+      const attemptId = ++playAttemptIdRef.current;
+      setIsConnecting(true);
+      audioEngine.startPlayback(station.url).then((res) => {
+        if (attemptId !== playAttemptIdRef.current) return;
+        setIsConnecting(false);
+        setIsPlaying(res.ok);
+        if (!res.ok) {
+          showShortcutToast('⚠️ Estação indisponível no momento.');
+        }
+      });
     }
   };
 
@@ -823,37 +1009,41 @@ export default function App() {
   };
 
   const handleCustomAudioFile = (file: File) => {
+    const attemptId = ++playAttemptIdRef.current;
     audioEngine.init();
     const objectUrl = URL.createObjectURL(file);
-    const audioEl = audioEngine.getAudioElement();
-    if (audioEl) {
-      audioEl.src = objectUrl;
-      const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
-      setCustomAudioName(baseName);
-      if (baseName.includes(' - ')) {
-        const parts = baseName.split(' - ');
-        const parsedArtist = parts[0].trim();
-        const parsedTitle = parts.slice(1).join(' - ').trim();
-        setCurrentTrack((prev) => ({
-          ...prev,
-          title: parsedTitle || baseName,
-          artist: parsedArtist || 'Artista Local',
-          album: 'Arquivo Local do Ouvinte',
-          groundingSources: undefined,
-        }));
-      } else {
-        setCurrentTrack((prev) => ({
-          ...prev,
-          title: baseName,
-          artist: 'Áudio do Ouvinte',
-          album: 'Arquivo Local do Ouvinte',
-          groundingSources: undefined,
-        }));
-      }
-      audioEngine.playIgnitionSound();
-      triggerV8Ignition();
-      audioEl.play().then(() => setIsPlaying(true));
+    const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
+    setCustomAudioName(baseName);
+    if (baseName.includes(' - ')) {
+      const parts = baseName.split(' - ');
+      const parsedArtist = parts[0].trim();
+      const parsedTitle = parts.slice(1).join(' - ').trim();
+      setCurrentTrack((prev) => ({
+        ...prev,
+        url: objectUrl,
+        title: parsedTitle || baseName,
+        artist: parsedArtist || 'Artista Local',
+        album: 'Arquivo Local do Ouvinte',
+        groundingSources: undefined,
+      }));
+    } else {
+      setCurrentTrack((prev) => ({
+        ...prev,
+        url: objectUrl,
+        title: baseName,
+        artist: 'Áudio do Ouvinte',
+        album: 'Arquivo Local do Ouvinte',
+        groundingSources: undefined,
+      }));
     }
+    audioEngine.playIgnitionSound();
+    triggerV8Ignition();
+    setIsConnecting(true);
+    audioEngine.startPlayback(objectUrl).then((res) => {
+      if (attemptId !== playAttemptIdRef.current) return;
+      setIsConnecting(false);
+      setIsPlaying(res.ok);
+    });
   };
 
   const handleLikeTrack = (trackId: string) => {
@@ -1042,6 +1232,10 @@ export default function App() {
           onOpenDownloadApp={() => setIsDownloadModalOpen(true)}
           onOpenConnectivity={() => setIsConnectivityOpen(true)}
           isPureStreamMode={isPureStreamMode}
+          detectedStyle={detectedStyle}
+          autoThemeEnabled={autoThemeEnabled}
+          onToggleAutoTheme={handleToggleAutoTheme}
+          onApplyDetectedStyleProfile={handleApplyDetectedStyleProfile}
           liveListeners={liveListeners}
           totalListeners={totalListeners}
           isStatsLoading={isStatsLoading}

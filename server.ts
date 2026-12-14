@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -38,142 +39,392 @@ async function startServer() {
     });
   });
 
-  const albumLookupCache = new Map<
-    string,
-    {
-      album?: string;
-      year?: string;
-      genre?: string;
-      coverUrl?: string;
-      artistImageUrl?: string;
-    }
-  >();
-  const trackSearchCache = new Map<string, any>();
-
-  async function fetchArtistPortrait(artist: string): Promise<string | undefined> {
-    const clean = artist.trim();
-    if (
-      !clean ||
-      clean.toLowerCase().includes('intercontinental') ||
-      clean.toLowerCase().includes('motor sound') ||
-      clean.toLowerCase().includes('all-stars')
-    ) {
-      return undefined;
-    }
-
-    const candidates = [clean, clean.split(/feat\.|ft\.|,|&/i)[0].trim()].filter(Boolean);
-    const hosts = ['en.wikipedia.org', 'pt.wikipedia.org'];
-
-    for (const candidate of candidates) {
-      for (const host of hosts) {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 1600);
-        try {
-          const slug = encodeURIComponent(candidate.replace(/\s+/g, '_'));
-          const resp = await fetch(`https://${host}/api/rest_v1/page/summary/${slug}`, {
-            signal: ctrl.signal,
-            headers: {
-              'User-Agent': 'IntercontinentalMotorSoundV8/1.0 (https://zeno.fm)',
-              Accept: 'application/json',
-            },
-          });
-          if (resp.ok) {
-            const json: any = await resp.json();
-            const thumb = json?.thumbnail?.source || json?.originalimage?.source;
-            if (typeof thumb === 'string' && thumb.startsWith('http')) {
-              return thumb;
-            }
-          }
-        } catch {
-          // Try next source silently
-        } finally {
-          clearTimeout(t);
-        }
-      }
-    }
-    return undefined;
-  }
-
-  async function lookupMediaArtwork(
-    artist: string,
-    title: string
-  ): Promise<{
+  interface MediaLookupResult {
+    artist?: string;
     album?: string;
     year?: string;
     genre?: string;
     coverUrl?: string;
     artistImageUrl?: string;
-  }> {
-    const cleanArtist = artist.trim();
-    const cleanTitle = title.trim();
+    artistBio?: string;
+  }
+
+  const albumLookupCache = new Map<string, { data: MediaLookupResult; expiresAt: number }>();
+  const trackSearchCache = new Map<string, any>();
+
+  function cleanMediaText(raw: string): string {
+    return String(raw || '')
+      .replace(/\.(mp3|m4a|aac|wav|flac|ogg|wma|opus)\b/gi, '')
+      .replace(/^\s*\d{1,3}\s*[-._)]\s+/, '')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\(\s*(official|audio|video|hd|hq|lyric|lyrics|remastered|remaster|ao vivo|live)\s*\)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function cleanSearchTerm(raw: string): string {
+    return cleanMediaText(raw)
+      .replace(/\b(19\d{2}|20\d{2})\b\s*[-–]\s*/g, '')
+      .replace(/\s*[-–]\s*\b(19\d{2}|20\d{2})\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function summarizeExtract(extract?: string): string | undefined {
+    if (!extract || typeof extract !== 'string') return undefined;
+    const clean = extract.replace(/\s+/g, ' ').trim();
+    if (!clean) return undefined;
+    const sentences = clean.match(/[^.!?]+[.!?]+/g);
+    const joined = sentences ? sentences.slice(0, 2).join(' ').trim() : clean;
+    return joined.length > 260 ? `${joined.slice(0, 257).trim()}...` : joined;
+  }
+
+  async function fetchWikiArtistInfo(
+    artist: string
+  ): Promise<{ artistImageUrl?: string; artistBio?: string }> {
+    const clean = cleanSearchTerm(artist);
+    if (
+      !clean ||
+      clean.length < 2 ||
+      clean.toLowerCase().includes('intercontinental') ||
+      clean.toLowerCase().includes('motor sound') ||
+      clean.toLowerCase().includes('all-stars')
+    ) {
+      return {};
+    }
+
+    const candidates = Array.from(
+      new Set([clean, clean.split(/feat\.|ft\.|,|&|\/|;/i)[0].trim()].filter((c) => c.length >= 2))
+    );
+    const hosts = ['pt.wikipedia.org', 'en.wikipedia.org'];
+    let bestImg: string | undefined;
+    let bestBio: string | undefined;
+
+    const trySummary = async (host: string, pageTitle: string) => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1800);
+      try {
+        const slug = encodeURIComponent(pageTitle.replace(/\s+/g, '_'));
+        const resp = await fetch(`https://${host}/api/rest_v1/page/summary/${slug}`, {
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent': 'IntercontinentalMotorSoundV8/1.0 (https://zeno.fm)',
+            Accept: 'application/json',
+          },
+        });
+        if (!resp.ok) return;
+        const json: any = await resp.json();
+        if (json?.type === 'disambiguation') return;
+        const thumb = json?.thumbnail?.source || json?.originalimage?.source;
+        if (!bestImg && typeof thumb === 'string' && thumb.startsWith('http')) {
+          bestImg = thumb;
+        }
+        if (!bestBio && typeof json?.extract === 'string') {
+          bestBio = summarizeExtract(json.extract);
+        }
+      } catch {
+        // Ignore transient wiki error
+      } finally {
+        clearTimeout(t);
+      }
+    };
+
+    for (const candidate of candidates) {
+      for (const host of hosts) {
+        await trySummary(host, candidate);
+        if (bestImg && bestBio) return { artistImageUrl: bestImg, artistBio: bestBio };
+      }
+    }
+
+    // Fallback: Wikipedia search API only when page title matches the artist name closely
+    for (const host of hosts) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1800);
+      try {
+        const q = encodeURIComponent(candidates[0]);
+        const searchResp = await fetch(
+          `https://${host}/w/api.php?action=query&list=search&srsearch=${q}&format=json&srlimit=2`,
+          {
+            signal: ctrl.signal,
+            headers: { 'User-Agent': 'IntercontinentalMotorSoundV8/1.0 (https://zeno.fm)' },
+          }
+        );
+        if (searchResp.ok) {
+          const sJson: any = await searchResp.json();
+          const firstTitle = String(sJson?.query?.search?.[0]?.title || '').trim();
+          const normCand = candidates[0].toLowerCase();
+          const normTitle = firstTitle.replace(/\s*\([^)]*\)\s*/g, '').trim().toLowerCase();
+          if (
+            firstTitle &&
+            (normTitle === normCand || normTitle.includes(normCand) || normCand.includes(normTitle))
+          ) {
+            await trySummary(host, firstTitle);
+          }
+        }
+      } catch {
+        // Ignore search failure
+      } finally {
+        clearTimeout(t);
+      }
+      if (bestImg && bestBio) break;
+    }
+
+    return { artistImageUrl: bestImg, artistBio: bestBio };
+  }
+
+  function isValidMediaImageUrl(url: unknown): url is string {
+    if (typeof url !== 'string' || !url.startsWith('http')) return false;
+    // Deezer returns ".../images/artist//1000x1000..." or ".../images/cover//..." when no image exists
+    if (/\/images\/(artist|cover)\/\/\d+x\d+/i.test(url)) return false;
+    return true;
+  }
+
+  async function lookupMediaArtwork(
+    artist: string,
+    title: string
+  ): Promise<MediaLookupResult> {
+    const cleanArtist = cleanSearchTerm(artist);
+    const cleanTitle = cleanSearchTerm(title);
     if (!cleanArtist && !cleanTitle) return {};
 
     const cacheKey = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
-    if (albumLookupCache.has(cacheKey)) {
-      return albumLookupCache.get(cacheKey)!;
+    const cached = albumLookupCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
     }
 
-    const result: {
-      album?: string;
-      year?: string;
-      genre?: string;
-      coverUrl?: string;
-      artistImageUrl?: string;
-    } = {};
-
+    const result: MediaLookupResult = {};
     const isGenericStation =
       cleanArtist.toLowerCase().includes('intercontinental') ||
-      cleanArtist.toLowerCase().includes('motor sound all-stars');
+      cleanArtist.toLowerCase().includes('motor sound all-stars') ||
+      cleanArtist.toLowerCase().includes('rádio v8');
 
     if (!isGenericStation) {
-      const itunesPromise = (async () => {
-        const itunesController = new AbortController();
-        const itunesTimeout = setTimeout(() => itunesController.abort(), 2200);
-        try {
-          const q = encodeURIComponent(`${cleanArtist} ${cleanTitle}`.trim());
-          const itunesRes = await fetch(
-            `https://itunes.apple.com/search?term=${q}&entity=song&limit=1`,
-            { signal: itunesController.signal }
-          );
-          if (itunesRes.ok) {
-            const itunesData: any = await itunesRes.json();
-            const hit = itunesData?.results?.[0];
-            if (hit) {
-              if (hit.collectionName) {
-                result.album = String(hit.collectionName).trim();
-              }
-              if (hit.releaseDate) {
-                result.year = String(hit.releaseDate).slice(0, 4);
-              }
-              if (hit.primaryGenreName) {
-                result.genre = String(hit.primaryGenreName).trim();
-              }
-              if (typeof hit.artworkUrl100 === 'string') {
-                result.coverUrl = hit.artworkUrl100
-                  .replace('100x100bb', '600x600bb')
-                  .replace('http://', 'https://');
+      const deezerPromise = (async () => {
+        const queries = [
+          cleanArtist && cleanTitle ? `${cleanArtist} ${cleanTitle}` : '',
+          cleanTitle && cleanTitle.length >= 4 ? cleanTitle : '',
+          cleanArtist && cleanArtist.length >= 3 ? cleanArtist : '',
+        ].filter(Boolean);
+
+        for (const qText of queries) {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 2200);
+          try {
+            const resp = await fetch(
+              `https://api.deezer.com/search?q=${encodeURIComponent(qText)}&limit=3`,
+              { signal: ctrl.signal }
+            );
+            if (resp.ok) {
+              const json: any = await resp.json();
+              const hit = json?.data?.[0];
+              if (hit) {
+                if (!result.album && hit.album?.title) {
+                  result.album = String(hit.album.title).trim();
+                }
+                const cover =
+                  hit.album?.cover_xl || hit.album?.cover_big || hit.album?.cover_medium;
+                if (!result.coverUrl && isValidMediaImageUrl(cover)) {
+                  result.coverUrl = cover;
+                }
+                const artistPic =
+                  hit.artist?.picture_xl || hit.artist?.picture_big || hit.artist?.picture_medium;
+                if (!result.artistImageUrl && isValidMediaImageUrl(artistPic)) {
+                  result.artistImageUrl = artistPic;
+                }
+                if (!result.artist && hit.artist?.name) {
+                  result.artist = String(hit.artist.name).trim();
+                }
+                break;
               }
             }
+          } catch {
+            // Try next query
+          } finally {
+            clearTimeout(t);
           }
-        } catch {
-          // Silent fallback
-        } finally {
-          clearTimeout(itunesTimeout);
         }
       })();
 
-      const wikiPromise = fetchArtistPortrait(cleanArtist).then((img) => {
-        if (img) result.artistImageUrl = img;
+      const itunesPromise = (async () => {
+        const queries = [
+          cleanArtist && cleanTitle ? `${cleanArtist} ${cleanTitle}` : '',
+          cleanTitle && cleanTitle.length >= 4 ? cleanTitle : '',
+        ].filter(Boolean);
+
+        for (const qText of queries) {
+          const itunesController = new AbortController();
+          const itunesTimeout = setTimeout(() => itunesController.abort(), 2200);
+          try {
+            const itunesRes = await fetch(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(qText)}&entity=song&limit=2`,
+              { signal: itunesController.signal }
+            );
+            if (itunesRes.ok) {
+              const itunesData: any = await itunesRes.json();
+              const hit = itunesData?.results?.[0];
+              if (hit) {
+                if (!result.album && hit.collectionName) {
+                  result.album = String(hit.collectionName).trim();
+                }
+                if (!result.year && hit.releaseDate) {
+                  result.year = String(hit.releaseDate).slice(0, 4);
+                }
+                if (!result.genre && hit.primaryGenreName) {
+                  result.genre = String(hit.primaryGenreName).trim();
+                }
+                if (!result.coverUrl && typeof hit.artworkUrl100 === 'string') {
+                  result.coverUrl = hit.artworkUrl100
+                    .replace('100x100bb', '600x600bb')
+                    .replace('http://', 'https://');
+                }
+                break;
+              }
+            }
+          } catch {
+            // Silent fallback
+          } finally {
+            clearTimeout(itunesTimeout);
+          }
+        }
+      })();
+
+      const wikiPromise = fetchWikiArtistInfo(cleanArtist).then((wiki) => {
+        if (wiki.artistImageUrl && !result.artistImageUrl) {
+          result.artistImageUrl = wiki.artistImageUrl;
+        }
+        if (wiki.artistBio) {
+          result.artistBio = wiki.artistBio;
+        }
       });
 
-      await Promise.all([itunesPromise, wikiPromise]);
-      albumLookupCache.set(cacheKey, result);
+      await Promise.all([deezerPromise, itunesPromise, wikiPromise]);
+
+      // If artist bio still empty but Deezer resolved a cleaner artist name, fetch Wikipedia bio for that name
+      if (!result.artistBio && result.artist && result.artist.toLowerCase() !== cleanArtist.toLowerCase()) {
+        const wiki2 = await fetchWikiArtistInfo(result.artist);
+        if (wiki2.artistBio) result.artistBio = wiki2.artistBio;
+        if (!result.artistImageUrl && wiki2.artistImageUrl) {
+          result.artistImageUrl = wiki2.artistImageUrl;
+        }
+      }
+
+      const hasAnyData = Boolean(
+        result.coverUrl || result.artistImageUrl || result.album || result.artistBio
+      );
+      albumLookupCache.set(cacheKey, {
+        data: result,
+        expiresAt: Date.now() + (hasAnyData ? 30 * 60_000 : 2 * 60_000),
+      });
     }
 
     return result;
   }
 
-  // Dedicated Artwork Endpoint (Album Cover + Artist Portrait)
+  function parseStreamMetadataPayload(raw: string): {
+    artist: string;
+    title: string;
+    album: string;
+  } {
+    let streamTitle = '';
+    let streamAlbum = '';
+    let explicitArtist = '';
+
+    try {
+      const jsonStart = raw.indexOf('{');
+      if (jsonStart >= 0) {
+        const parsed = JSON.parse(raw.slice(jsonStart));
+        streamTitle = String(parsed?.streamTitle || parsed?.title || '').trim();
+        streamAlbum = String(parsed?.streamAlbum || parsed?.album || '').trim();
+        if (typeof parsed?.streamUrl === 'string' && parsed.streamUrl) {
+          const qs = parsed.streamUrl.startsWith('&') || parsed.streamUrl.startsWith('?')
+            ? parsed.streamUrl.slice(1)
+            : parsed.streamUrl;
+          const params = new URLSearchParams(qs);
+          if (params.get('artist')) explicitArtist = params.get('artist')!.trim();
+          if (!streamAlbum && params.get('album')) streamAlbum = params.get('album')!.trim();
+        }
+      }
+    } catch {
+      const match = raw.match(/"streamTitle"\s*:\s*"([^"]+)"/i) || raw.match(/"title"\s*:\s*"([^"]+)"/i);
+      const albumMatch = raw.match(/"streamAlbum"\s*:\s*"([^"]+)"/i) || raw.match(/"album"\s*:\s*"([^"]+)"/i);
+      if (match?.[1]) streamTitle = match[1].trim();
+      if (albumMatch?.[1]) streamAlbum = albumMatch[1].trim();
+    }
+
+    const cleaned = cleanMediaText(streamTitle);
+    const cleanedAlbum = cleanMediaText(streamAlbum);
+
+    if (!cleaned) {
+      return { artist: '', title: '', album: cleanedAlbum };
+    }
+
+    if (cleaned.includes(' - ')) {
+      const parts = cleaned.split(' - ').map((p) => p.trim()).filter(Boolean);
+      const artist = explicitArtist || parts[0] || '';
+      const title = parts.slice(1).join(' - ').trim() || cleaned;
+      return { artist, title, album: cleanedAlbum };
+    }
+
+    return {
+      artist: explicitArtist || 'Intercontinental V8 Stream',
+      title: cleaned,
+      album: cleanedAlbum,
+    };
+  }
+
+  async function readIcyStreamFallback(zenoKey: string): Promise<{
+    artist: string;
+    title: string;
+    album: string;
+  }> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2800);
+    try {
+      const resp = await fetch(`https://stream.zeno.fm/${zenoKey}`, {
+        signal: ctrl.signal,
+        headers: {
+          'Icy-MetaData': '1',
+          'User-Agent': 'Mozilla/5.0 (compatible; IntercontinentalCockpit/2.0)',
+        },
+      });
+      const metaint = Number(resp.headers.get('icy-metaint') || '0');
+      if (!resp.ok || !resp.body || !metaint) return { artist: '', title: '', album: '' };
+
+      const reader = resp.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const limitBytes = metaint + 512;
+
+      while (total < limitBytes) {
+        const { value, done } = await reader.read();
+        if (done || !value) break;
+        chunks.push(value);
+        total += value.length;
+      }
+      await reader.cancel().catch(() => {});
+
+      if (total <= metaint) return { artist: '', title: '', album: '' };
+      const buf = Buffer.concat(chunks);
+      const metaLen = buf[metaint] * 16;
+      if (metaLen <= 0 || metaint + 1 + metaLen > buf.length) {
+        return { artist: '', title: '', album: '' };
+      }
+      const metaStr = buf.subarray(metaint + 1, metaint + 1 + metaLen).toString('utf8').replace(/\0+$/, '');
+      const stMatch = metaStr.match(/StreamTitle='([^']*)'/i);
+      const rawTitle = stMatch?.[1]?.trim() || '';
+      if (!rawTitle) return { artist: '', title: '', album: '' };
+
+      return parseStreamMetadataPayload(JSON.stringify({ streamTitle: rawTitle }));
+    } catch {
+      return { artist: '', title: '', album: '' };
+    } finally {
+      clearTimeout(timer);
+      ctrl.abort();
+    }
+  }
+
+  // Dedicated Artwork & Artist Bio Endpoint (Album Cover + Artist Portrait + Bio)
   app.get('/api/stream/artwork', async (req, res) => {
     try {
       const artist = typeof req.query.artist === 'string' ? req.query.artist : '';
@@ -200,6 +451,7 @@ async function startServer() {
       let detectedGenre = '';
       let detectedCoverUrl = '';
       let detectedArtistImageUrl = '';
+      let detectedArtistBio = '';
 
       try {
         const zenoRes = await fetch(`https://api.zeno.fm/mounts/metadata/subscribe/${zenoKey}`, {
@@ -220,25 +472,16 @@ async function startServer() {
             if (done) break;
             buffered += decoder.decode(value, { stream: true });
 
-            const match = buffered.match(/"streamTitle"\s*:\s*"([^"]+)"/i) || buffered.match(/"title"\s*:\s*"([^"]+)"/i);
-            const albumMatch = buffered.match(/"streamAlbum"\s*:\s*"([^"]+)"/i) || buffered.match(/"album"\s*:\s*"([^"]+)"/i);
-
-            if (albumMatch && albumMatch[1]) {
-              detectedAlbum = albumMatch[1].trim();
-            }
-
-            if (match && match[1]) {
-              const rawTitle = match[1].trim();
-              if (rawTitle.includes(' - ')) {
-                const parts = rawTitle.split(' - ');
-                detectedArtist = parts[0].trim();
-                detectedTitle = parts.slice(1).join(' - ').trim();
-              } else {
-                detectedTitle = rawTitle;
-                detectedArtist = 'Intercontinental V8 Stream';
+            const dataLineMatch = buffered.match(/data:\s*(\{[^\n]+\})/);
+            if (dataLineMatch && dataLineMatch[1]) {
+              const parsed = parseStreamMetadataPayload(dataLineMatch[1]);
+              if (parsed.title) {
+                detectedArtist = parsed.artist;
+                detectedTitle = parsed.title;
+                if (parsed.album) detectedAlbum = parsed.album;
+                await reader.cancel().catch(() => {});
+                break;
               }
-              await reader.cancel().catch(() => {});
-              break;
             }
 
             if (buffered.length > 4096) {
@@ -247,11 +490,20 @@ async function startServer() {
             }
           }
         }
-      } catch (err) {
-        // Timeout or aborted SSE stream falls back cleanly below
+      } catch {
+        // Timeout or aborted SSE stream falls back to ICY below
       } finally {
         clearTimeout(timeout);
         controller.abort();
+      }
+
+      if (!detectedTitle) {
+        const icy = await readIcyStreamFallback(zenoKey);
+        if (icy.title) {
+          detectedTitle = icy.title;
+          detectedArtist = icy.artist;
+          if (!detectedAlbum && icy.album) detectedAlbum = icy.album;
+        }
       }
 
       if (detectedTitle && detectedArtist) {
@@ -261,6 +513,7 @@ async function startServer() {
         if (!detectedGenre && enriched.genre) detectedGenre = enriched.genre;
         if (enriched.coverUrl) detectedCoverUrl = enriched.coverUrl;
         if (enriched.artistImageUrl) detectedArtistImageUrl = enriched.artistImageUrl;
+        if (enriched.artistBio) detectedArtistBio = enriched.artistBio;
 
         return res.json({
           status: 'live_stream',
@@ -270,6 +523,7 @@ async function startServer() {
           year: detectedYear || undefined,
           coverUrl: detectedCoverUrl || undefined,
           artistImageUrl: detectedArtistImageUrl || undefined,
+          artistBio: detectedArtistBio || undefined,
           hasExplicitAlbum: Boolean(detectedAlbum),
           isRealStreamMetadata: true,
           genre: detectedGenre || 'Automotive & V8 Dance / High Speed Hits',
@@ -304,6 +558,90 @@ async function startServer() {
         bitrate: '320 Kbps HQ Lossless',
         isLiveBroadcast: true,
       });
+    }
+  });
+
+  // 0.4 Same-Origin Live Radio Audio Relay (solves Zeno/SurferNetwork CORS blocks & preserves clean MP3 frames for Web Audio FFT/EQ)
+  app.get('/api/stream/audio', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const fallbackZenoUrl = 'https://stream.zeno.fm/wzcgaal0dnltv';
+    const targetInput = rawUrl || fallbackZenoUrl;
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(targetInput);
+    } catch {
+      return res.status(400).json({ error: 'URL de áudio inválida.' });
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const isAllowedHost =
+      (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') &&
+      (host === 'stream.zeno.fm' ||
+        host.endsWith('.zeno.fm') ||
+        host.endsWith('.surfernetwork.com'));
+
+    if (!isAllowedHost) {
+      return res.status(403).json({ error: 'Host de streaming não autorizado.' });
+    }
+
+    const controller = new AbortController();
+    let closed = false;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      controller.abort();
+    };
+
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+
+    try {
+      const upstream = await fetch(parsedUrl.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'IntercontinentalMotorSoundV8/1.0',
+          Accept: 'audio/mpeg, audio/*, */*',
+          // Do NOT request Icy-MetaData so audio bytes remain pure MP3 frames without 16KB metadata clicks
+        },
+      });
+
+      if (!upstream.ok || !upstream.body) {
+        cleanup();
+        return res.status(upstream.status || 502).end();
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+      res.status(200);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const nodeStream = Readable.fromWeb(upstream.body as any);
+      nodeStream.on('error', () => {
+        cleanup();
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      res.on('close', () => {
+        nodeStream.destroy();
+        cleanup();
+      });
+
+      nodeStream.pipe(res);
+    } catch (err: any) {
+      cleanup();
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Falha ao conectar ao stream da rádio.' });
+      }
     }
   });
 
@@ -387,7 +725,7 @@ RESUMO: <resumo objetivo em 2 frases sobre o artista, o álbum e uma curiosidade
         year: yearMatch?.[1]?.trim() || artwork.year || '',
         coverUrl: artwork.coverUrl || undefined,
         artistImageUrl: artwork.artistImageUrl || undefined,
-        listenerInfo: summaryMatch?.[1]?.trim() || rawText,
+        listenerInfo: summaryMatch?.[1]?.trim() || artwork.artistBio || rawText,
         rawText,
         sources,
         modelUsed: 'gemini-4-hydrogen',

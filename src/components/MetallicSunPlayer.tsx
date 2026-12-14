@@ -55,6 +55,7 @@ import { AndroidElectronicMarquee } from './AndroidElectronicMarquee';
 import { CockpitFooter } from './CockpitFooter';
 import { V8IgnitionCanvas } from './V8IgnitionCanvas';
 import { V8EngineLogo } from './V8EngineLogo';
+import { DetectedMusicStyle } from '../utils/musicClassifier';
 
 export type SolarTabId =
   | 'spectrum'
@@ -251,6 +252,10 @@ interface Props {
   onOpenDownloadApp: () => void;
   onOpenConnectivity: () => void;
   isPureStreamMode?: boolean;
+  detectedStyle?: DetectedMusicStyle;
+  autoThemeEnabled?: boolean;
+  onToggleAutoTheme?: () => void;
+  onApplyDetectedStyleProfile?: () => void;
   liveListeners?: number;
   totalListeners?: number;
   isStatsLoading?: boolean;
@@ -301,6 +306,10 @@ export const MetallicSunPlayer: React.FC<Props> = ({
   onOpenDownloadApp,
   onOpenConnectivity,
   isPureStreamMode = false,
+  detectedStyle,
+  autoThemeEnabled = true,
+  onToggleAutoTheme,
+  onApplyDetectedStyleProfile,
   liveListeners = 1,
   totalListeners = 1,
   isStatsLoading = false,
@@ -371,73 +380,196 @@ export const MetallicSunPlayer: React.FC<Props> = ({
           : 'border-b'
       }`}
     >
-      {/* 1. IDENTIDADE DA FAIXA (CAPA DO ÁLBUM, FOTO DO ARTISTA, MÚSICA E DISCO) */}
-      <div className="flex items-start gap-3 w-full">
-        {currentTrack.coverUrl && !coverImgError ? (
-          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-amber-300 overflow-hidden shrink-0 shadow-[0_0_16px_rgba(251,191,36,0.5)] mt-0.5 relative bg-slate-950">
-            <img
-              src={currentTrack.coverUrl}
-              alt={`Capa do álbum ${currentTrack.album || currentTrack.title}`}
-              referrerPolicy="no-referrer"
-              onError={() => setCoverImgError(true)}
-              className="w-full h-full object-cover"
-            />
-            {isPlaying && (
+      {/* 1. VITRINE DIRETA NA INTERFACE: CAPA DO ÁLBUM, FOTO DO ARTISTA, MÚSICA, ÁLBUM E DADOS DO ARTISTA */}
+      <div className="flex flex-col gap-2.5 w-full">
+        <div className="flex items-start gap-3 sm:gap-3.5 w-full">
+          {/* Album Cover + Artist Portrait Badge */}
+          <div className="relative shrink-0 mt-0.5 pb-1 pr-2">
+            {currentTrack.coverUrl && !coverImgError ? (
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 border-amber-300 overflow-hidden shadow-[0_0_18px_rgba(251,191,36,0.5)] relative bg-slate-950">
+                <img
+                  src={currentTrack.coverUrl}
+                  alt={`Capa do álbum ${currentTrack.album || currentTrack.title}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setCoverImgError(true)}
+                  className="w-full h-full object-cover"
+                />
+                {isPlaying && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-amber-300/95 border border-slate-950 flex items-center justify-center shadow"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div
+                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-2 border-amber-300 flex items-center justify-center shadow-[0_0_14px_rgba(251,191,36,0.45)] ${
+                  isPlaying ? 'animate-pulse' : ''
+                }`}
+                style={{
+                  background:
+                    'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
+                }}
+              >
+                <Disc3 className={`w-8 h-8 text-slate-950 ${isPlaying ? 'animate-spin' : ''}`} style={{ animationDuration: '4s' }} />
+              </div>
+            )}
+
+            {/* Artist Portrait Overlapping Medallion */}
+            {(currentTrack.artistImageUrl || currentTrack.coverUrl) && !artistImgError ? (
+              <img
+                src={currentTrack.artistImageUrl || currentTrack.coverUrl}
+                alt={`Foto de ${currentTrack.artist}`}
+                referrerPolicy="no-referrer"
+                onError={() => setArtistImgError(true)}
+                className="w-9 h-9 sm:w-11 sm:h-11 rounded-full object-cover border-2 border-cyan-300 shadow-[0_0_12px_rgba(0,240,255,0.65)] bg-slate-900 absolute -bottom-1 right-0"
+              />
+            ) : (
               <span
                 aria-hidden="true"
-                className="absolute bottom-1 right-1 w-3.5 h-3.5 rounded-full bg-amber-300/95 border border-slate-950 flex items-center justify-center shadow"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-cyan-950 border-2 border-cyan-400/80 flex items-center justify-center shadow-[0_0_10px_rgba(0,240,255,0.4)] absolute -bottom-1 right-0"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
+                <User className="w-4 h-4 text-cyan-200" />
               </span>
             )}
           </div>
-        ) : (
-          <div
-            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-amber-300 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(251,191,36,0.5)] mt-0.5 ${
-              isPlaying ? 'animate-spin' : ''
-            }`}
-            style={{
-              background:
-                'radial-gradient(circle at 30% 25%, #fef08a 0%, #d97706 60%, #1c1002 100%)',
-              animationDuration: '4s',
-            }}
-          >
-            <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-slate-950" />
+
+          {/* Direct Track, Artist & Album Metadata */}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 text-[9px] font-mono-tech font-black uppercase text-amber-300">
+                {isPlaying ? 'NO AR AGORA' : 'FAIXA ATUAL'}
+              </span>
+              {currentTrack.genre && (
+                <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/40 text-[9px] font-mono-tech font-bold text-cyan-200 truncate max-w-[210px]">
+                  {currentTrack.genre}
+                </span>
+              )}
+              <span className="px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-[9px] font-mono-tech font-bold text-amber-200">
+                {currentTrack.bpm} BPM
+              </span>
+            </div>
+
+            <div className="text-base sm:text-lg font-display font-black text-white leading-tight break-words">
+              {customAudioName || currentTrack.title}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs font-mono-tech">
+              <div className="px-2.5 py-1.5 rounded-lg bg-black/45 border border-cyan-400/30 flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-black text-cyan-300 uppercase shrink-0">ARTISTA:</span>
+                <strong className="text-white truncate" title={currentTrack.artist}>
+                  {currentTrack.artist}
+                </strong>
+              </div>
+              <div className="px-2.5 py-1.5 rounded-lg bg-black/45 border border-emerald-400/30 flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-black text-emerald-300 uppercase shrink-0">ÁLBUM:</span>
+                <strong className="text-emerald-100 truncate" title={currentTrack.album || 'Transmissão Ao Vivo'}>
+                  {currentTrack.album || 'Transmissão Ao Vivo • Rádio V8'}
+                  {currentTrack.year ? ` (${currentTrack.year})` : ''}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* IA DETECTORA DE ESTILO MUSICAL & COR ADAPTATIVA */}
+        {detectedStyle && (
+          <div className="rounded-xl bg-black/55 border border-white/15 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+              <span
+                className={`px-2 py-0.5 rounded-md border text-[10px] font-mono-tech font-black uppercase flex items-center gap-1.5 shrink-0 ${detectedStyle.badgeClass}`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full animate-pulse shrink-0"
+                  style={{
+                    backgroundColor: detectedStyle.accentHex,
+                    boxShadow: `0 0 8px ${detectedStyle.accentHex}`,
+                  }}
+                />
+                <span>ESTILO: {detectedStyle.label}</span>
+              </span>
+              <span className="text-[11px] font-sans text-sky-100/90 leading-snug">
+                {detectedStyle.reason}
+                {autoThemeEnabled && (
+                  <strong className="text-amber-300 font-mono-tech text-[10px] ml-1.5">
+                    • Cor {detectedStyle.colorLabel}
+                  </strong>
+                )}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {onApplyDetectedStyleProfile &&
+                currentProfile.id !== detectedStyle.recommendedProfileId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playTouchSound('switch');
+                      onApplyDetectedStyleProfile();
+                    }}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-400/60 text-amber-200 text-[9px] font-mono-tech font-black uppercase cursor-pointer transition-all"
+                    title={`Aplicar equalizador ${detectedStyle.recommendedProfileId} sugerido para ${detectedStyle.shortLabel}`}
+                  >
+                    EQ {detectedStyle.recommendedProfileId}
+                  </button>
+                )}
+              {onToggleAutoTheme && (
+                <button
+                  type="button"
+                  aria-pressed={autoThemeEnabled}
+                  onClick={() => {
+                    audioEngine.playTouchSound('toggle');
+                    onToggleAutoTheme();
+                  }}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase flex items-center gap-1.5 cursor-pointer transition-all ${
+                    autoThemeEnabled
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
+                      : 'bg-slate-900 border-white/25 text-slate-300 hover:border-white/60 hover:text-white'
+                  }`}
+                  title="Alternar mudança automática de cor do player conforme o tipo de música"
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>{autoThemeEnabled ? 'COR AUTO: ON' : 'COR AUTO: OFF'}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="text-sm sm:text-base font-display font-black text-white leading-snug break-words">
-            {customAudioName || currentTrack.title}
+        {/* Direct Artist & Album Info Strip visible right on main interface */}
+        {(currentTrack.listenerInfo || currentTrack.trivia || onLookupTrackInfo) && (
+          <div className="rounded-xl bg-[#000b1d]/85 border border-cyan-500/35 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="font-sans text-xs text-sky-100/95 leading-snug line-clamp-2 flex-1">
+              <strong className="font-mono-tech text-[10px] text-amber-300 uppercase mr-1.5">
+                DADOS DO ARTISTA:
+              </strong>
+              {currentTrack.listenerInfo ||
+                currentTrack.trivia ||
+                `Sintonizado em ${currentStation.name} — ${currentTrack.bitrate || 'HQ Stereo'}.`}
+            </p>
+            {onLookupTrackInfo && (
+              <button
+                type="button"
+                disabled={isSearchingTrackInfo}
+                onClick={() => {
+                  audioEngine.playTouchSound('click');
+                  onLookupTrackInfo();
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-cyan-950 hover:bg-cyan-900 border border-cyan-400/60 text-cyan-200 text-[9px] font-mono-tech font-black uppercase flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 self-start sm:self-center"
+                title="Pesquisar mais informações no Google Search"
+              >
+                {isSearchingTrackInfo ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Search className="w-3 h-3" />
+                )}
+                <span>{isSearchingTrackInfo ? 'BUSCANDO...' : 'BUSCAR DADOS'}</span>
+              </button>
+            )}
           </div>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-3 gap-y-1 text-xs font-mono-tech leading-snug">
-            <span className="inline-flex items-center gap-1.5 text-cyan-300 font-bold break-words">
-              {(currentTrack.artistImageUrl || currentTrack.coverUrl) && !artistImgError ? (
-                <img
-                  src={currentTrack.artistImageUrl || currentTrack.coverUrl}
-                  alt={currentTrack.artist}
-                  referrerPolicy="no-referrer"
-                  onError={() => setArtistImgError(true)}
-                  className="w-6 h-6 rounded-full object-cover border border-cyan-300 shrink-0 bg-slate-900"
-                />
-              ) : (
-                <span className="w-5 h-5 rounded-full bg-cyan-950 border border-cyan-400/60 flex items-center justify-center shrink-0">
-                  <User className="w-3 h-3 text-cyan-300" />
-                </span>
-              )}
-              <span>
-                ARTISTA: <strong className="text-white">{currentTrack.artist}</strong>
-              </span>
-            </span>
-            <span className="text-sky-400/70 hidden sm:inline">•</span>
-            <span className="text-emerald-300 font-bold break-words">
-              ÁLBUM: <strong className="text-emerald-100">{currentTrack.album || 'Single / Rádio Ao Vivo'}</strong>
-              {currentTrack.year ? ` (${currentTrack.year})` : ''}
-            </span>
-            <span className="text-sky-400/70 hidden sm:inline">•</span>
-            <span className="text-amber-300 font-bold">{currentTrack.bpm} BPM</span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* 2. CONTROLES DE IGNIÇÃO E NAVEGAÇÃO (SEMPRE ABAIXO DE ARTISTA & ÁLBUM, ALTA NITIDEZ) */}
@@ -1163,6 +1295,25 @@ export const MetallicSunPlayer: React.FC<Props> = ({
               <Palette className="w-3.5 h-3.5 text-cyan-300" />
               TEMAS:
             </span>
+            {onToggleAutoTheme && (
+              <button
+                type="button"
+                aria-pressed={autoThemeEnabled}
+                onClick={() => {
+                  audioEngine.playTouchSound('toggle');
+                  onToggleAutoTheme();
+                }}
+                title="Cor automática inteligente conforme o estilo musical (Soft, Hard, Flashback...)"
+                className={`shrink-0 min-h-[32px] px-2 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer transition-all ${
+                  autoThemeEnabled
+                    ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 shadow-[0_0_10px_rgba(16,185,129,0.35)]'
+                    : 'bg-black/35 border-white/20 text-slate-300 hover:border-white/50 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3 h-3 text-emerald-300 shrink-0" />
+                <span>AUTO</span>
+              </button>
+            )}
             {THEME_OPTIONS.map((t) => {
               const active = currentTheme === t.id;
               return (

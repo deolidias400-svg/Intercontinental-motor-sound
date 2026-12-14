@@ -3,6 +3,8 @@
 class AudioEngine {
   private ctx: AudioContext | null = null;
   private audio: HTMLAudioElement | null = null;
+  private fallbackAudio: HTMLAudioElement | null = null;
+  private activeMode: 'webaudio' | 'direct' = 'webaudio';
   private source: MediaElementAudioSourceNode | null = null;
   private subBassFilter: BiquadFilterNode | null = null;
   private lowFilter: BiquadFilterNode | null = null;
@@ -24,7 +26,9 @@ class AudioEngine {
   private isStreamSupposedToPlay = false;
   private stallTimerId: number | null = null;
   private lastStreamUrl = '';
+  private lastRawStreamUrl = '';
   private currentSinkId = '';
+  private currentVolume = 0.8;
 
   private createStadiumImpulse(ctx: AudioContext): AudioBuffer {
     const sampleRate = ctx.sampleRate;
@@ -59,23 +63,59 @@ class AudioEngine {
     }
   }
 
+  private resolvePlayableUrl(rawUrl: string): string {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+    if (
+      trimmed.startsWith('blob:') ||
+      trimmed.startsWith('data:') ||
+      trimmed.startsWith('/') ||
+      (typeof window !== 'undefined' && trimmed.startsWith(window.location.origin))
+    ) {
+      return trimmed;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'stream.zeno.fm' ||
+        host.endsWith('.zeno.fm') ||
+        host.endsWith('.surfernetwork.com')
+      ) {
+        return `/api/stream/audio?url=${encodeURIComponent(trimmed)}`;
+      }
+    } catch {
+      // Keep original URL if unparseable
+    }
+    return trimmed;
+  }
+
   private scheduleStallRecovery() {
     this.clearStallWatchdog();
-    if (!this.isStreamSupposedToPlay || !this.audio) return;
+    if (!this.isStreamSupposedToPlay || this.activeMode !== 'webaudio' || !this.audio) return;
     this.stallTimerId = window.setTimeout(() => {
-      if (!this.audio || !this.isStreamSupposedToPlay || this.audio.paused) return;
+      if (
+        !this.audio ||
+        !this.isStreamSupposedToPlay ||
+        this.activeMode !== 'webaudio' ||
+        this.audio.paused ||
+        this.audio.readyState >= 3
+      ) {
+        return;
+      }
       const src = this.lastStreamUrl || this.audio.src;
       if (!src || src.startsWith('blob:')) return;
       try {
         const sep = src.includes('?') ? '&' : '?';
-        const refreshed = `${src.split('&_t=')[0].split('?_t=')[0]}${sep}_t=${Date.now()}`;
+        const cleaned = src.replace(/[&?]_t=\d+/g, '');
+        const refreshed = `${cleaned}${sep}_t=${Date.now()}`;
         this.audio.src = refreshed;
         this.audio.load();
         this.audio.play().catch(() => {});
       } catch {
         // Ignore transient recovery failure
       }
-    }, 3500);
+    }, 6500);
   }
 
   public init() {
@@ -94,19 +134,37 @@ class AudioEngine {
     this.audio.crossOrigin = 'anonymous';
     this.audio.preload = 'none';
 
+    this.fallbackAudio = new Audio();
+    this.fallbackAudio.preload = 'none';
+    this.fallbackAudio.volume = this.currentVolume;
+
     this.audio.addEventListener('playing', () => {
+      this.activeMode = 'webaudio';
       this.isStreamSupposedToPlay = true;
       this.clearStallWatchdog();
     });
     this.audio.addEventListener('pause', () => {
-      this.isStreamSupposedToPlay = false;
-      this.clearStallWatchdog();
+      if (this.activeMode === 'webaudio') {
+        this.isStreamSupposedToPlay = false;
+        this.clearStallWatchdog();
+      }
     });
     this.audio.addEventListener('waiting', () => {
       this.scheduleStallRecovery();
     });
     this.audio.addEventListener('stalled', () => {
       this.scheduleStallRecovery();
+    });
+
+    this.fallbackAudio.addEventListener('playing', () => {
+      this.activeMode = 'direct';
+      this.isStreamSupposedToPlay = true;
+      this.clearStallWatchdog();
+    });
+    this.fallbackAudio.addEventListener('pause', () => {
+      if (this.activeMode === 'direct') {
+        this.isStreamSupposedToPlay = false;
+      }
     });
 
     this.analyser = this.ctx.createAnalyser();
@@ -197,9 +255,108 @@ class AudioEngine {
 
   public setStreamSource(url: string) {
     if (!this.isInitialized) this.init();
-    this.lastStreamUrl = url;
-    if (this.audio && url) {
-      this.audio.src = url;
+    this.lastRawStreamUrl = url;
+    const resolved = this.resolvePlayableUrl(url);
+    this.lastStreamUrl = resolved;
+    if (this.audio && resolved) {
+      this.audio.src = resolved;
+    }
+  }
+
+  public async startPlayback(rawUrl?: string): Promise<{ ok: boolean; mode: 'webaudio' | 'direct'; error?: string }> {
+    this.init();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      try {
+        await Promise.race([
+          this.ctx.resume(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 350)),
+        ]);
+      } catch {
+        // Ignore resume notice
+      }
+    }
+
+    if (this.fallbackAudio && !this.fallbackAudio.paused) {
+      this.fallbackAudio.pause();
+    }
+
+    const effectiveRaw = rawUrl || this.lastRawStreamUrl || this.lastStreamUrl;
+    if (rawUrl) {
+      this.lastRawStreamUrl = rawUrl;
+    }
+    const resolved = this.resolvePlayableUrl(effectiveRaw);
+    if (!resolved || !this.audio) {
+      return { ok: false, mode: 'webaudio', error: 'Nenhuma fonte de áudio configurada.' };
+    }
+
+    this.lastStreamUrl = resolved;
+    this.isStreamSupposedToPlay = true;
+
+    const currentAttr = this.audio.getAttribute('src') || '';
+    if (currentAttr !== resolved || this.audio.error) {
+      this.audio.src = resolved;
+      this.audio.load();
+    }
+    this.audio.muted = false;
+
+    try {
+      await this.audio.play();
+      this.activeMode = 'webaudio';
+      return { ok: true, mode: 'webaudio' };
+    } catch (primaryErr: any) {
+      // Retry fresh cache-busted proxy URL once if stream had a transient error
+      if (!resolved.startsWith('blob:') && !resolved.startsWith('data:')) {
+        try {
+          const sep = resolved.includes('?') ? '&' : '?';
+          const freshProxy = `${resolved.replace(/[&?]_t=\d+/g, '')}${sep}_t=${Date.now()}`;
+          this.audio.src = freshProxy;
+          this.audio.load();
+          await this.audio.play();
+          this.lastStreamUrl = freshProxy;
+          this.activeMode = 'webaudio';
+          return { ok: true, mode: 'webaudio' };
+        } catch {
+          // Proceed to direct fallback below
+        }
+      }
+
+      // Direct non-CORS <audio> fallback guarantees playback even if WebAudio proxy rejects
+      if (this.fallbackAudio && effectiveRaw) {
+        try {
+          this.fallbackAudio.src = effectiveRaw;
+          this.fallbackAudio.volume = this.currentVolume;
+          this.fallbackAudio.muted = false;
+          this.fallbackAudio.load();
+          await this.fallbackAudio.play();
+          this.activeMode = 'direct';
+          return { ok: true, mode: 'direct' };
+        } catch (fallbackErr: any) {
+          this.isStreamSupposedToPlay = false;
+          return {
+            ok: false,
+            mode: 'direct',
+            error: fallbackErr?.message || primaryErr?.message || 'Falha ao iniciar o stream.',
+          };
+        }
+      }
+
+      this.isStreamSupposedToPlay = false;
+      return {
+        ok: false,
+        mode: 'webaudio',
+        error: primaryErr?.message || 'Falha ao iniciar a reprodução.',
+      };
+    }
+  }
+
+  public stopPlayback() {
+    this.isStreamSupposedToPlay = false;
+    this.clearStallWatchdog();
+    if (this.audio && !this.audio.paused) {
+      this.audio.pause();
+    }
+    if (this.fallbackAudio && !this.fallbackAudio.paused) {
+      this.fallbackAudio.pause();
     }
   }
 
@@ -252,6 +409,15 @@ class AudioEngine {
     } catch (err) {
       console.warn('HTMLAudioElement setSinkId warning:', err);
     }
+    try {
+      const fbAny = this.fallbackAudio as any;
+      if (fbAny && typeof fbAny.setSinkId === 'function') {
+        await fbAny.setSinkId(deviceId);
+        applied = true;
+      }
+    } catch {
+      // Ignore fallback setSinkId warning
+    }
     return applied;
   }
 
@@ -263,7 +429,8 @@ class AudioEngine {
   public warmUp(streamUrl?: string) {
     try {
       if (streamUrl) {
-        this.lastStreamUrl = streamUrl;
+        this.lastRawStreamUrl = streamUrl;
+        this.lastStreamUrl = this.resolvePlayableUrl(streamUrl);
       }
       if (!this.isInitialized) {
         this.init();
@@ -274,7 +441,7 @@ class AudioEngine {
   }
 
   public getAudioElement() {
-    return this.audio;
+    return this.activeMode === 'direct' && this.fallbackAudio ? this.fallbackAudio : this.audio;
   }
 
   public getCurrentTime(): number {
@@ -433,8 +600,13 @@ class AudioEngine {
 
   public setVolume(val: number) {
     // val 0 to 1
+    const clamped = Math.max(0, Math.min(1, val));
+    this.currentVolume = clamped;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1, val)), this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.05);
+    }
+    if (this.fallbackAudio) {
+      this.fallbackAudio.volume = clamped;
     }
   }
 

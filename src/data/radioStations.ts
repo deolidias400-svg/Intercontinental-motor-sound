@@ -27,7 +27,7 @@ export const RADIO_STATIONS: RadioStation[] = [
     id: 'classic-rock-v8',
     name: 'HIGHWAY CLASSIC V8 ROCK',
     genre: 'Hard Rock & Muscle Car Anthems',
-    url: 'https://stream.zeno.fm/402z0n92kwzuv',
+    url: 'https://stream.zeno.fm/wzcgaal0dnltv',
     bitrate: 'HQ 320 Kbps',
   },
 ];

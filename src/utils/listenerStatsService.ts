@@ -2,11 +2,13 @@ import {
   collection,
   doc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   query,
-  runTransaction,
   serverTimestamp,
+  setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -39,43 +41,59 @@ export function getOrCreateListenerSessionId(): string {
   }
 }
 
+let incrementInFlight: Promise<void> | null = null;
+let hasCountedInMemory = false;
+
 export async function incrementGlobalListenerCountOnce(): Promise<void> {
+  if (hasCountedInMemory) return;
   try {
     if (sessionStorage.getItem(SESSION_COUNTED_KEY) === '1') {
+      hasCountedInMemory = true;
       return;
     }
   } catch {
     // Ignore storage unavailability
   }
 
+  if (incrementInFlight) {
+    return incrementInFlight;
+  }
+
   const statsPath = 'radio_stats/global';
   const statsRef = doc(db, 'radio_stats', 'global');
 
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(statsRef);
-      if (!snap.exists()) {
-        tx.set(statsRef, {
-          totalListeners: 1,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const currentTotal = Number(snap.data()?.totalListeners) || 0;
-        tx.update(statsRef, {
-          totalListeners: currentTotal + 1,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-
+  incrementInFlight = (async () => {
     try {
-      sessionStorage.setItem(SESSION_COUNTED_KEY, '1');
-    } catch {
-      // Ignore storage unavailability
+      try {
+        await updateDoc(statsRef, {
+          totalListeners: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err: any) {
+        if (err?.code === 'not-found') {
+          await setDoc(statsRef, {
+            totalListeners: 1,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      hasCountedInMemory = true;
+      try {
+        sessionStorage.setItem(SESSION_COUNTED_KEY, '1');
+      } catch {
+        // Ignore storage unavailability
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, statsPath);
+    } finally {
+      incrementInFlight = null;
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, statsPath);
-  }
+  })();
+
+  return incrementInFlight;
 }
 
 let sessionWriteChain: Promise<void> = Promise.resolve();
@@ -93,10 +111,16 @@ export async function upsertListenerSession(params: {
 
   const runTask = async () => {
     try {
-      await runTransaction(db, async (tx) => {
-        const existingSnap = await tx.get(sessionRef);
-        if (!existingSnap.exists()) {
-          tx.set(sessionRef, {
+      try {
+        await updateDoc(sessionRef, {
+          stationId: safeStationId,
+          isActive: Boolean(params.isActive),
+          isPlaying: Boolean(params.isPlaying),
+          lastSeenAt: serverTimestamp(),
+        });
+      } catch (err: any) {
+        if (err?.code === 'not-found') {
+          await setDoc(sessionRef, {
             sessionId: safeSessionId,
             stationId: safeStationId,
             isActive: Boolean(params.isActive),
@@ -105,14 +129,9 @@ export async function upsertListenerSession(params: {
             lastSeenAt: serverTimestamp(),
           });
         } else {
-          tx.update(sessionRef, {
-            stationId: safeStationId,
-            isActive: Boolean(params.isActive),
-            isPlaying: Boolean(params.isPlaying),
-            lastSeenAt: serverTimestamp(),
-          });
+          throw err;
         }
-      });
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }

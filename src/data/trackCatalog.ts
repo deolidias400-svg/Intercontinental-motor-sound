@@ -64,7 +64,7 @@ export const TRACK_CATALOG: Track[] = [
     duration: 245,
     bpm: 128,
     bitrate: '320 kbps (Studio Master)',
-    url: 'https://stream.zeno.fm/402z0n92kwzuv',
+    url: 'https://stream.zeno.fm/wzcgaal0dnltv',
     color: '#f97316', // Sunset Orange
     keySignature: 'E Maior',
     trivia: 'Guitarras gravadas com amplificadores valvulados Marshall JCM800 e bateria acústica sem triggers artificiais.',
@@ -166,7 +166,7 @@ export const TRACK_CATALOG: Track[] = [
     duration: 195,
     bpm: 92,
     bitrate: '320 kbps (Warm Lounge Master)',
-    url: 'https://stream.zeno.fm/402z0n92kwzuv',
+    url: 'https://stream.zeno.fm/wzcgaal0dnltv',
     color: '#14b8a6', // Cool Teal
     keySignature: 'G Maior',
     trivia: 'Música perfeita para pausas em viagens longas, desacelerando a frequência cardíaca com piano Fender Rhodes e pads espaciais.',
@@ -200,7 +200,7 @@ export const TRACK_CATALOG: Track[] = [
     duration: 228,
     bpm: 138,
     bitrate: '320 kbps (Hard Rock Master)',
-    url: 'https://stream.zeno.fm/402z0n92kwzuv',
+    url: 'https://stream.zeno.fm/wzcgaal0dnltv',
     color: '#ea580c', // Hot Iron Flame
     keySignature: 'D Maior',
     trivia: 'Riffs de guitarra pesados afinados em Drop-D com bumbo duplo sincronizado aos giros do virabrequim.',
