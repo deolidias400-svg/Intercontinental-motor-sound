@@ -14,7 +14,7 @@ interface Props {
   volume: number;
   onVolumeChange: (vol: number) => void;
   isNitro: boolean;
-  onToggleNitro: () => void;
+  onToggleNitro: (origin?: { x: number; y: number }) => void;
   currentStation: RadioStation;
   onSelectStation: (station: RadioStation) => void;
   onCustomAudioFile: (file: File) => void;
@@ -346,12 +346,16 @@ export const CockpitControls: React.FC<Props> = ({
 
           {/* FIERY NITRO OVERDRIVE BUTTON */}
           <button
-            onClick={() => {
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
               audioEngine.playTouchSound('heavy');
               if (!isNitro) {
                 audioEngine.playNitroBlast();
               }
-              onToggleNitro();
+              onToggleNitro({
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+              });
             }}
             className={`py-3.5 px-2 min-h-[56px] rounded-xl border font-black text-xs uppercase font-mono-tech flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
               isNitro

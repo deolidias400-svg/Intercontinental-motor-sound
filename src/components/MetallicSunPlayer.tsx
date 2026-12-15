@@ -13,6 +13,7 @@ import {
   Heart,
   Info,
   LayoutGrid,
+  Lightbulb,
   ListMusic,
   Loader2,
   Mic,
@@ -53,9 +54,23 @@ import { MusicChatbotRobot } from './MusicChatbotRobot';
 import { GreenLcdTripComputer } from './GreenLcdTripComputer';
 import { AndroidElectronicMarquee } from './AndroidElectronicMarquee';
 import { CockpitFooter } from './CockpitFooter';
-import { V8IgnitionCanvas } from './V8IgnitionCanvas';
+import { IgnitionEvent, V8IgnitionCanvas } from './V8IgnitionCanvas';
 import { V8EngineLogo } from './V8EngineLogo';
+import { ReactiveLedBorder } from './ReactiveLedBorder';
 import { DetectedMusicStyle } from '../utils/musicClassifier';
+
+const THEME_LED_HEX: Record<CockpitTheme, string> = {
+  default: '#00f0ff',
+  'gold-luxury': '#fbbf24',
+  volcano: '#ff4d3b',
+  'green-racing': '#10b981',
+  'purple-neon': '#e879f9',
+  cyberpunk: '#facc15',
+  'synthwave-sunset': '#fb7185',
+  chrome: '#7dd3fc',
+  metal: '#38bdf8',
+  dark: '#cbd5e1',
+};
 
 export type SolarTabId =
   | 'spectrum'
@@ -262,9 +277,10 @@ interface Props {
   isSearchingTrackInfo?: boolean;
   trackSearchError?: string | null;
   onLookupTrackInfo?: () => void;
-  ignitionEvent: { id: number; origin?: { x: number; y: number } };
+  ignitionEvent: IgnitionEvent;
   onPlayWithOrigin?: (origin?: { x: number; y: number }) => void;
   onTogglePlayWithOrigin?: (origin?: { x: number; y: number }) => void;
+  onToggleNitroWithOrigin?: (origin?: { x: number; y: number }) => void;
 }
 
 export const MetallicSunPlayer: React.FC<Props> = ({
@@ -319,11 +335,19 @@ export const MetallicSunPlayer: React.FC<Props> = ({
   ignitionEvent,
   onPlayWithOrigin,
   onTogglePlayWithOrigin,
+  onToggleNitroWithOrigin,
 }) => {
   const [clock, setClock] = useState('');
   const [showListenerCard, setShowListenerCard] = useState(false);
   const [coverImgError, setCoverImgError] = useState(false);
   const [artistImgError, setArtistImgError] = useState(false);
+  const [reactiveLedsEnabled, setReactiveLedsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cockpit-reactive-leds') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const lastVolRef = useRef(80);
   const chamberRef = useRef<HTMLDivElement | null>(null);
   const playerCasingRef = useRef<HTMLElement | null>(null);
@@ -639,10 +663,19 @@ export const MetallicSunPlayer: React.FC<Props> = ({
 
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const origin = {
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+            };
             audioEngine.playTouchSound('heavy');
             if (!isNitro) audioEngine.playNitroBlast();
-            onToggleNitro();
+            if (onToggleNitroWithOrigin) {
+              onToggleNitroWithOrigin(origin);
+            } else {
+              onToggleNitro();
+            }
           }}
           aria-pressed={isNitro}
           className={`min-h-[44px] px-3 rounded-xl border-2 font-mono-tech font-black text-[11px] uppercase flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all ${
@@ -1002,7 +1035,7 @@ export const MetallicSunPlayer: React.FC<Props> = ({
               volume={volume}
               onVolumeChange={onVolumeChange}
               isNitro={isNitro}
-              onToggleNitro={onToggleNitro}
+              onToggleNitro={onToggleNitroWithOrigin || onToggleNitro}
               currentStation={currentStation}
               onSelectStation={onSelectStation}
               onCustomAudioFile={onCustomAudioFile}
@@ -1165,27 +1198,56 @@ export const MetallicSunPlayer: React.FC<Props> = ({
     </div>
   );
 
+  const ledAccentHex =
+    autoThemeEnabled && detectedStyle
+      ? detectedStyle.accentHex
+      : THEME_LED_HEX[currentTheme] || '#00f0ff';
+
+  const handleToggleReactiveLeds = () => {
+    setReactiveLedsEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cockpit-reactive-leds', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   return (
     <main
       ref={playerCasingRef}
       aria-label="Player Intercontinental Motor Sound"
-      className={`blue-lcd-casing ${casingRadiusClass} w-full max-w-[1160px] mx-auto flex flex-col overflow-hidden relative transition-all duration-500 ${
+      className={`blue-lcd-casing ${casingRadiusClass} w-full max-w-[1160px] mx-auto p-[8px] sm:p-[10px] flex flex-col overflow-hidden relative transition-all duration-500 ${
         isNitro
           ? 'border-red-500/80 shadow-[0_20px_60px_rgba(0,0,0,0.95),0_0_38px_rgba(239,68,68,0.45)]'
           : 'shadow-[0_20px_60px_rgba(0,0,0,0.92),0_0_28px_rgba(0,240,255,0.2)]'
       }`}
     >
-      <V8IgnitionCanvas
-        ignitionEvent={ignitionEvent}
+      {/* REACTIVE BASS-SYNC PERIMETER LED LIGHT PANEL */}
+      <ReactiveLedBorder
+        isPlaying={isPlaying}
         isNitro={isNitro}
+        enabled={reactiveLedsEnabled}
+        bpm={currentTrack.bpm || 128}
+        volume={volume}
+        accentHex={ledAccentHex}
         containerRef={playerCasingRef}
       />
 
-      {/* TOP THEME SIGNATURE ACCENT BAR */}
-      <div className="h-1.5 w-full theme-accent-bar shrink-0" />
+      <V8IgnitionCanvas
+        ignitionEvent={ignitionEvent}
+        isNitro={isNitro}
+        isPlaying={isPlaying}
+        containerRef={playerCasingRef}
+      />
 
-      {/* TOP PLAYER HEADER */}
-      <header className="px-3 sm:px-5 py-3 border-b theme-header-surface flex flex-col gap-2.5">
+      {/* INNER CHASSIS SHELL FRAMED BY REACTIVE LED BEZEL */}
+      <div className="rounded-[12px] overflow-hidden flex flex-col w-full border border-white/10 relative z-10">
+        {/* TOP THEME SIGNATURE ACCENT BAR */}
+        <div className="h-1.5 w-full theme-accent-bar shrink-0" />
+
+        {/* TOP PLAYER HEADER */}
+        <header className="px-3 sm:px-5 py-3 border-b theme-header-surface flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-col min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[9px] font-mono-tech font-black uppercase tracking-widest">
@@ -1253,6 +1315,23 @@ export const MetallicSunPlayer: React.FC<Props> = ({
             >
               <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
               PALCO
+            </button>
+            <button
+              type="button"
+              aria-pressed={reactiveLedsEnabled}
+              onClick={() => {
+                audioEngine.playTouchSound('toggle');
+                handleToggleReactiveLeds();
+              }}
+              title="Ligar / desligar luzes LED reativas na borda do player"
+              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-[9px] font-mono-tech font-black uppercase flex items-center gap-1 cursor-pointer transition-all ${
+                reactiveLedsEnabled
+                  ? 'bg-amber-400/25 border-amber-300 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                  : 'bg-black/40 border-white/20 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+              LEDS
             </button>
             <button
               type="button"
@@ -1433,6 +1512,7 @@ export const MetallicSunPlayer: React.FC<Props> = ({
             ESPAÇO Play/Pause • ←/→ Faixa • ↑/↓ Volume • N Nitro • M Mudo
           </span>
         </footer>
+        </div>
       </div>
     </main>
   );

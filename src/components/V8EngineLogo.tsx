@@ -23,40 +23,91 @@ export const V8EngineLogo: React.FC<Props> = ({ isPlaying, isNitro }) => {
           : 'Logotipo Motor V8 Ciclo Otto'
       }
     >
-      {/* Exhaust smoke rising from twin exhaust pipes */}
-      <div className="absolute -right-1 top-0 w-9 h-9 pointer-events-none overflow-visible">
+      {/* Exhaust smoke & V8 sparks rising from twin exhaust pipes */}
+      <div className="absolute -right-1 top-0 w-12 h-11 pointer-events-none overflow-visible">
         <span
-          className={`exhaust-smoke-puff absolute left-1 bottom-2.5 w-3 h-3 rounded-full blur-[1px] ${
+          className={`exhaust-smoke-puff absolute left-1 bottom-3 w-3 h-3 rounded-full blur-[1px] ${
             isNitro
-              ? 'bg-gradient-to-tr from-orange-500/85 via-amber-300/75 to-slate-200/65'
+              ? 'bg-gradient-to-tr from-orange-500/90 via-amber-300/80 to-slate-200/70'
               : isPlaying
-              ? 'bg-slate-200/80'
+              ? 'bg-slate-200/85'
               : 'bg-slate-300/45'
           }`}
           style={{ animationDuration: puffDuration, animationDelay: '0s' }}
         />
         <span
-          className={`exhaust-smoke-puff absolute left-3 bottom-3.5 w-3.5 h-3.5 rounded-full blur-[1.5px] ${
+          className={`exhaust-smoke-puff absolute left-3 bottom-4 w-3.5 h-3.5 rounded-full blur-[1.5px] ${
             isNitro
-              ? 'bg-gradient-to-tr from-red-500/80 via-amber-200/70 to-slate-300/60'
+              ? 'bg-gradient-to-tr from-red-500/85 via-amber-200/75 to-slate-300/65'
               : isPlaying
-              ? 'bg-cyan-100/70'
+              ? 'bg-cyan-100/75'
               : 'bg-slate-300/35'
           }`}
           style={{
             animationDuration: puffDuration,
-            animationDelay: `calc(${puffDuration} * 0.33)`,
+            animationDelay: `calc(${puffDuration} * 0.25)`,
           }}
         />
         <span
-          className={`exhaust-smoke-puff absolute left-0.5 bottom-3 w-2.5 h-2.5 rounded-full blur-[1px] ${
-            isPlaying ? 'bg-slate-200/75' : 'bg-slate-300/35'
+          className={`exhaust-smoke-puff absolute left-0.5 bottom-3.5 w-2.5 h-2.5 rounded-full blur-[1px] ${
+            isPlaying ? 'bg-slate-200/80' : 'bg-slate-300/35'
           }`}
           style={{
             animationDuration: puffDuration,
-            animationDelay: `calc(${puffDuration} * 0.66)`,
+            animationDelay: `calc(${puffDuration} * 0.5)`,
           }}
         />
+        <span
+          className={`exhaust-smoke-puff absolute left-2 bottom-2.5 w-3.5 h-3.5 rounded-full blur-[2px] ${
+            isNitro
+              ? 'bg-gradient-to-tr from-sky-400/70 via-slate-300/65 to-white/40'
+              : isPlaying
+              ? 'bg-slate-300/65'
+              : 'bg-slate-400/25'
+          }`}
+          style={{
+            animationDuration: puffDuration,
+            animationDelay: `calc(${puffDuration} * 0.75)`,
+          }}
+        />
+
+        {(isPlaying || isNitro) && (
+          <>
+            <span
+              className={`exhaust-spark-fleck absolute left-1.5 bottom-4 h-[2px] rounded-full ${
+                isNitro
+                  ? 'w-3.5 bg-gradient-to-r from-white via-amber-300 to-orange-500 shadow-[0_0_6px_#fb923c]'
+                  : 'w-2.5 bg-gradient-to-r from-white via-amber-300 to-amber-500 shadow-[0_0_5px_#fbbf24]'
+              }`}
+              style={{
+                animationDuration: isNitro ? '0.38s' : '0.68s',
+                animationDelay: '0s',
+              }}
+            />
+            <span
+              className={`exhaust-spark-fleck absolute left-3 bottom-3 h-[2px] rounded-full ${
+                isNitro
+                  ? 'w-3 bg-gradient-to-r from-white via-cyan-300 to-sky-500 shadow-[0_0_6px_#38bdf8]'
+                  : 'w-2 bg-gradient-to-r from-white via-yellow-200 to-orange-400 shadow-[0_0_4px_#fde047]'
+              }`}
+              style={{
+                animationDuration: isNitro ? '0.42s' : '0.74s',
+                animationDelay: '0.18s',
+              }}
+            />
+            <span
+              className={`exhaust-spark-fleck absolute left-1 bottom-2.5 h-[1.5px] rounded-full ${
+                isNitro
+                  ? 'w-3 bg-gradient-to-r from-yellow-100 via-orange-400 to-red-500 shadow-[0_0_6px_#ef4444]'
+                  : 'w-2 bg-gradient-to-r from-cyan-100 via-amber-200 to-orange-500'
+              }`}
+              style={{
+                animationDuration: isNitro ? '0.34s' : '0.62s',
+                animationDelay: '0.34s',
+              }}
+            />
+          </>
+        )}
       </div>
 
       {/* Crisp High-Detail Cutaway Otto-Cycle V8 Engine SVG */}
@@ -109,10 +160,20 @@ export const V8EngineLogo: React.FC<Props> = ({ isPlaying, isNitro }) => {
         <ellipse cx="99.5" cy="11.5" rx="2.8" ry="2" fill="#090d16" stroke="#f8fafc" strokeWidth="1.2" />
         <ellipse cx="102.5" cy="20.5" rx="2.8" ry="2" fill="#090d16" stroke="#f8fafc" strokeWidth="1.2" />
         {(isPlaying || isNitro) && (
-          <>
-            <circle cx="100.5" cy="10.8" r={isNitro ? '3.4' : '1.9'} fill={isNitro ? '#fb923c' : '#38bdf8'} opacity="0.9" />
-            <circle cx="103.5" cy="19.8" r={isNitro ? '3.4' : '1.9'} fill={isNitro ? '#fde047' : '#38bdf8'} opacity="0.9" />
-          </>
+          <g className="nitro-flame-flicker">
+            <path
+              d={isNitro ? 'M99.5 11.5 L110 5 L105 13 Z' : 'M99.5 11.5 L106 7.5 L103 12.5 Z'}
+              fill={isNitro ? '#fb923c' : '#38bdf8'}
+              opacity="0.92"
+            />
+            <path
+              d={isNitro ? 'M102.5 20.5 L111 14.5 L107 22 Z' : 'M102.5 20.5 L108.5 16.8 L106 21.5 Z'}
+              fill={isNitro ? '#38bdf8' : '#fbbf24'}
+              opacity="0.9"
+            />
+            <circle cx="100.5" cy="10.8" r={isNitro ? '3.4' : '2'} fill={isNitro ? '#fde047' : '#7dd3fc'} opacity="0.95" />
+            <circle cx="103.5" cy="19.8" r={isNitro ? '3.4' : '2'} fill={isNitro ? '#fb7185' : '#fde047'} opacity="0.95" />
+          </g>
         )}
 
         {/* Engine Outer Metallic Block & Cylinder Head Housing */}

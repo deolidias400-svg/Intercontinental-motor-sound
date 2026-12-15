@@ -708,10 +708,10 @@ body {
     opacity: 0;
   }
   20% {
-    opacity: 0.85;
+    opacity: 0.9;
   }
   100% {
-    transform: translate(18px, -18px) scale(2.1);
+    transform: translate(22px, -22px) scale(2.35);
     opacity: 0;
   }
 }
@@ -720,6 +720,44 @@ body {
   animation-name: exhaustSmokePuff;
   animation-timing-function: ease-out;
   animation-iteration-count: infinite;
+}
+
+@keyframes exhaustSparkShoot {
+  0% {
+    transform: translate(0px, 0px) rotate(-32deg) scaleX(0.4);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+    transform: translate(6px, -6px) rotate(-32deg) scaleX(1.3);
+  }
+  100% {
+    transform: translate(28px, -24px) rotate(-18deg) scaleX(0.2);
+    opacity: 0;
+  }
+}
+
+.exhaust-spark-fleck {
+  animation-name: exhaustSparkShoot;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-iteration-count: infinite;
+}
+
+@keyframes nitroFlameFlicker {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.nitro-flame-flicker {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: nitroFlameFlicker 0.14s ease-in-out infinite;
 }
 
 @keyframes engineRumble {
@@ -799,6 +837,8 @@ body {
   .animate-orbit-slow,
   .animate-orbit-reverse,
   .exhaust-smoke-puff,
+  .exhaust-spark-fleck,
+  .nitro-flame-flicker,
   .engine-rumble,
   .otto-piston-a,
   .otto-piston-b,

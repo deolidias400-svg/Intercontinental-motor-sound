@@ -116,6 +116,7 @@ export default function App() {
   const [ignitionEvent, setIgnitionEvent] = useState<{
     id: number;
     origin?: { x: number; y: number };
+    mode?: 'ignition' | 'nitro';
   }>({ id: 0 });
   const [isSearchingTrackInfo, setIsSearchingTrackInfo] = useState<boolean>(false);
   const [trackSearchError, setTrackSearchError] = useState<string | null>(null);
@@ -831,12 +832,16 @@ export default function App() {
     });
   }, []);
 
-  const triggerV8Ignition = useCallback((origin?: { x: number; y: number }) => {
-    setIgnitionEvent((prev) => ({
-      id: prev.id + 1,
-      origin,
-    }));
-  }, []);
+  const triggerV8Ignition = useCallback(
+    (origin?: { x: number; y: number }, mode: 'ignition' | 'nitro' = 'ignition') => {
+      setIgnitionEvent((prev) => ({
+        id: prev.id + 1,
+        origin,
+        mode,
+      }));
+    },
+    []
+  );
 
   const playAttemptIdRef = useRef<number>(0);
 
@@ -844,7 +849,7 @@ export default function App() {
   const handlePlay = useCallback(async (trackToPlay?: Track, origin?: { x: number; y: number }) => {
     const attemptId = ++playAttemptIdRef.current;
     audioEngine.init();
-    triggerV8Ignition(origin);
+    triggerV8Ignition(origin, 'ignition');
     setIsConnecting(true);
 
     const targetTrack = trackToPlay || currentTrack;
@@ -932,13 +937,17 @@ export default function App() {
     audioEngine.setVolume(clamped / 100);
   }, []);
 
-  const handleToggleNitro = useCallback(() => {
-    setIsNitro((prev) => {
-      const nextNitro = !prev;
+  const handleToggleNitro = useCallback(
+    (origin?: { x: number; y: number }) => {
+      const nextNitro = !isNitro;
+      setIsNitro(nextNitro);
       audioEngine.setNitro(nextNitro);
-      return nextNitro;
-    });
-  }, []);
+      if (nextNitro) {
+        triggerV8Ignition(origin, 'nitro');
+      }
+    },
+    [isNitro, triggerV8Ignition]
+  );
 
   // Global keyboard shortcuts (Space, Arrows, N, M)
   useEffect(() => {
@@ -1084,7 +1093,7 @@ export default function App() {
       }));
     }
     audioEngine.playIgnitionSound();
-    triggerV8Ignition();
+    triggerV8Ignition(undefined, 'ignition');
     setIsConnecting(true);
     audioEngine.startPlayback(objectUrl).then((res) => {
       if (attemptId !== playAttemptIdRef.current) return;
@@ -1152,6 +1161,7 @@ export default function App() {
           setIsNitro(true);
           audioEngine.setNitro(true);
           audioEngine.playNitroBlast();
+          triggerV8Ignition(undefined, 'nitro');
         }
         break;
       case 'DISABLE_NITRO':
@@ -1292,6 +1302,7 @@ export default function App() {
           ignitionEvent={ignitionEvent}
           onPlayWithOrigin={(origin) => handlePlay(undefined, origin)}
           onTogglePlayWithOrigin={(origin) => handleTogglePlay(origin)}
+          onToggleNitroWithOrigin={(origin) => handleToggleNitro(origin)}
         />
       </div>
 
