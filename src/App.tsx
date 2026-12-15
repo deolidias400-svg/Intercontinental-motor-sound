@@ -28,6 +28,11 @@ import {
   DetectedMusicStyle,
   refineClassificationWithAudio,
 } from './utils/musicClassifier';
+import {
+  extractZenoMountKey,
+  fetchTrackArtworkAndBio,
+  parseZenoStreamPayload,
+} from './utils/streamMetadataClient';
 import androidImg from './assets/images/android_presenter_1791154832821.jpg';
 
 import {
@@ -335,7 +340,7 @@ export default function App() {
     [currentTrack, customAudioName, currentStation.name]
   );
 
-  // Busca automática de foto do artista, capa do álbum e biografia (sem chamar Gemini) quando a faixa muda
+  // Busca automática de foto do artista, capa do álbum e biografia (Express + fallback direto iTunes/Wikipedia para GitHub)
   useEffect(() => {
     const title = (customAudioName || currentTrack.title || '').trim();
     const artist = (currentTrack.artist || '').trim();
@@ -349,8 +354,7 @@ export default function App() {
     artworkAttemptedRef.current.add(key);
     let cancelled = false;
 
-    fetch(`/api/stream/artwork?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchTrackArtworkAndBio(artist, title, audioEngine.getBackendAvailable())
       .then((art) => {
         if (cancelled || !art) return;
         if (!art.coverUrl && !art.artistImageUrl && !art.album && !art.artistBio) return;
@@ -378,79 +382,122 @@ export default function App() {
     };
   }, [currentTrack.artist, currentTrack.title, currentTrack.coverUrl, currentTrack.artistImageUrl, currentTrack.listenerInfo, customAudioName]);
 
-  // Polling de metadados do streaming ao vivo (nome da música, cantor, disco, fotos e bio)
+  // Metadados ao vivo em tempo real via Zeno EventSource (funciona também em deploy estático GitHub) + enriquecimento do servidor
   useEffect(() => {
-    let isCancelled = false;
+    if (customAudioName) return;
 
-    const extractZenoKey = (url: string) => {
-      const m = url.match(/stream\.zeno\.fm\/([a-zA-Z0-9_-]+)/i);
-      return m ? m[1] : 'wzcgaal0dnltv';
+    let isCancelled = false;
+    const zenoKey = extractZenoMountKey(currentStation.url);
+    let sse: EventSource | null = null;
+
+    const applyIncomingTrack = (incoming: {
+      title: string;
+      artist: string;
+      album?: string;
+      year?: string;
+      coverUrl?: string;
+      artistImageUrl?: string;
+      artistBio?: string;
+      genre?: string;
+      bitrate?: string;
+      isRealStreamMetadata?: boolean;
+    }) => {
+      if (isCancelled || !incoming.title || !incoming.artist) return;
+      const cacheKey = `${incoming.artist.toLowerCase()}::${incoming.title.toLowerCase()}`;
+      const cachedInfo = trackInfoCacheRef.current.get(cacheKey);
+
+      setCurrentTrack((prev) => {
+        const prevIsGeneric =
+          prev.artist.toLowerCase().includes('motor sound') ||
+          prev.artist.toLowerCase().includes('intercontinental');
+        if (incoming.isRealStreamMetadata === false && !prevIsGeneric) {
+          return prev;
+        }
+
+        const trackChanged = prev.title !== incoming.title || prev.artist !== incoming.artist;
+        const changed =
+          trackChanged ||
+          (incoming.album && prev.album !== incoming.album) ||
+          (incoming.coverUrl && prev.coverUrl !== incoming.coverUrl) ||
+          (incoming.artistImageUrl && prev.artistImageUrl !== incoming.artistImageUrl) ||
+          (incoming.artistBio && prev.listenerInfo !== incoming.artistBio);
+        if (!changed && (!cachedInfo || prev.album === cachedInfo.album)) return prev;
+
+        return {
+          ...prev,
+          title: incoming.title,
+          artist: cachedInfo?.artist || incoming.artist,
+          album: cachedInfo?.album || incoming.album || (trackChanged ? 'Transmissão Ao Vivo • Rádio V8' : prev.album),
+          year: cachedInfo?.year || incoming.year || (trackChanged ? undefined : prev.year),
+          coverUrl: cachedInfo?.coverUrl || incoming.coverUrl || (trackChanged ? undefined : prev.coverUrl),
+          artistImageUrl:
+            cachedInfo?.artistImageUrl || incoming.artistImageUrl || (trackChanged ? undefined : prev.artistImageUrl),
+          genre: incoming.genre || prev.genre,
+          bitrate: incoming.bitrate || prev.bitrate,
+          listenerInfo:
+            cachedInfo?.listenerInfo ||
+            incoming.artistBio ||
+            (trackChanged ? undefined : prev.listenerInfo),
+          trivia:
+            cachedInfo?.listenerInfo ||
+            incoming.artistBio ||
+            (trackChanged ? undefined : prev.trivia),
+          groundingSources: cachedInfo?.sources || (trackChanged ? undefined : prev.groundingSources),
+        };
+      });
     };
 
+    // 1. Conexão SSE direta em tempo real com a Zeno.fm (sub-segundo e 100% compatível com GitHub Pages)
+    if (typeof EventSource !== 'undefined') {
+      try {
+        sse = new EventSource(`https://api.zeno.fm/mounts/metadata/subscribe/${encodeURIComponent(zenoKey)}`);
+        sse.onmessage = (ev) => {
+          if (isCancelled || !ev?.data) return;
+          const parsed = parseZenoStreamPayload(ev.data);
+          if (parsed.title && parsed.artist) {
+            applyIncomingTrack({
+              title: parsed.title,
+              artist: parsed.artist,
+              album: parsed.album || undefined,
+              isRealStreamMetadata: true,
+            });
+          }
+        };
+      } catch {
+        // Fallback para endpoint do servidor abaixo
+      }
+    }
+
+    // 2. Consulta inicial + polling leve apenas quando o servidor Express estiver disponível
     const fetchLiveStreamMetadata = async () => {
       try {
-        const zenoKey = extractZenoKey(currentStation.url);
+        const hasBackend = await audioEngine.probeBackend();
+        if (!hasBackend || isCancelled) return;
         const res = await fetch(`/api/stream/live-metadata?zenoKey=${encodeURIComponent(zenoKey)}`);
-        if (!res.ok) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) return;
         const data = await res.json();
         if (isCancelled) return;
 
         if (data && data.title && data.artist) {
-          const cacheKey = `${String(data.artist).toLowerCase()}::${String(data.title).toLowerCase()}`;
-          const cachedInfo = trackInfoCacheRef.current.get(cacheKey);
-
-          setCurrentTrack((prev) => {
-            if (customAudioName) return prev;
-            const prevIsGeneric =
-              prev.artist.toLowerCase().includes('motor sound') ||
-              prev.artist.toLowerCase().includes('intercontinental');
-            if (data.isRealStreamMetadata === false && !prevIsGeneric) {
-              return prev;
-            }
-
-            const trackChanged = prev.title !== data.title || prev.artist !== data.artist;
-            const changed =
-              trackChanged ||
-              (data.album && prev.album !== data.album) ||
-              (data.coverUrl && prev.coverUrl !== data.coverUrl) ||
-              (data.artistImageUrl && prev.artistImageUrl !== data.artistImageUrl) ||
-              (data.artistBio && prev.listenerInfo !== data.artistBio);
-            if (!changed && (!cachedInfo || prev.album === cachedInfo.album)) return prev;
-
-            return {
-              ...prev,
-              title: data.title,
-              artist: cachedInfo?.artist || data.artist,
-              album: cachedInfo?.album || data.album || (trackChanged ? 'Transmissão Ao Vivo • Rádio V8' : prev.album),
-              year: cachedInfo?.year || data.year || (trackChanged ? undefined : prev.year),
-              coverUrl: cachedInfo?.coverUrl || data.coverUrl || (trackChanged ? undefined : prev.coverUrl),
-              artistImageUrl:
-                cachedInfo?.artistImageUrl || data.artistImageUrl || (trackChanged ? undefined : prev.artistImageUrl),
-              genre: data.genre || prev.genre,
-              bitrate: data.bitrate || prev.bitrate,
-              listenerInfo:
-                cachedInfo?.listenerInfo ||
-                data.artistBio ||
-                (trackChanged ? undefined : prev.listenerInfo),
-              trivia:
-                cachedInfo?.listenerInfo ||
-                data.artistBio ||
-                (trackChanged ? undefined : prev.trivia),
-              groundingSources: cachedInfo?.sources || (trackChanged ? undefined : prev.groundingSources),
-            };
-          });
+          applyIncomingTrack(data);
         }
-      } catch (err) {
-        // Fallback silencioso
+      } catch {
+        // Silencioso (EventSource direto continua ativo)
       }
     };
 
     fetchLiveStreamMetadata();
-    const interval = setInterval(fetchLiveStreamMetadata, 14000);
+    const interval = window.setInterval(fetchLiveStreamMetadata, 20000);
 
     return () => {
       isCancelled = true;
-      clearInterval(interval);
+      window.clearInterval(interval);
+      if (sse) {
+        try {
+          sse.close();
+        } catch {}
+      }
     };
   }, [customAudioName, currentStation.url]);
 

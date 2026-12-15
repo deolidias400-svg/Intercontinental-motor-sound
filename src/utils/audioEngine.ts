@@ -29,6 +29,9 @@ class AudioEngine {
   private lastRawStreamUrl = '';
   private currentSinkId = '';
   private currentVolume = 0.8;
+  private backendAvailable: boolean | null = null;
+  private backendProbePromise: Promise<boolean> | null = null;
+  private prewarmedUrl = '';
 
   private createStadiumImpulse(ctx: AudioContext): AudioBuffer {
     const sampleRate = ctx.sampleRate;
@@ -63,6 +66,33 @@ class AudioEngine {
     }
   }
 
+  public getBackendAvailable(): boolean | null {
+    return this.backendAvailable;
+  }
+
+  public async probeBackend(): Promise<boolean> {
+    if (this.backendAvailable !== null) return this.backendAvailable;
+    if (this.backendProbePromise) return this.backendProbePromise;
+
+    this.backendProbePromise = (async () => {
+      try {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), 900);
+        const res = await fetch('/api/health', { signal: ctrl.signal });
+        window.clearTimeout(timer);
+        const ct = res.headers.get('content-type') || '';
+        this.backendAvailable = res.ok && ct.includes('application/json');
+      } catch {
+        this.backendAvailable = false;
+      } finally {
+        this.backendProbePromise = null;
+      }
+      return Boolean(this.backendAvailable);
+    })();
+
+    return this.backendProbePromise;
+  }
+
   private resolvePlayableUrl(rawUrl: string): string {
     const trimmed = String(rawUrl || '').trim();
     if (!trimmed) return '';
@@ -72,6 +102,9 @@ class AudioEngine {
       trimmed.startsWith('/') ||
       (typeof window !== 'undefined' && trimmed.startsWith(window.location.origin))
     ) {
+      return trimmed;
+    }
+    if (this.backendAvailable === false) {
       return trimmed;
     }
     try {
@@ -269,7 +302,7 @@ class AudioEngine {
       try {
         await Promise.race([
           this.ctx.resume(),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 350)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
         ]);
       } catch {
         // Ignore resume notice
@@ -284,9 +317,40 @@ class AudioEngine {
     if (rawUrl) {
       this.lastRawStreamUrl = rawUrl;
     }
+
+    const isLocalBlob =
+      effectiveRaw.startsWith('blob:') ||
+      effectiveRaw.startsWith('data:') ||
+      effectiveRaw.startsWith('/');
+
+    if (!isLocalBlob) {
+      await this.probeBackend();
+    }
+
     const resolved = this.resolvePlayableUrl(effectiveRaw);
     if (!resolved || !this.audio) {
       return { ok: false, mode: 'webaudio', error: 'Nenhuma fonte de áudio configurada.' };
+    }
+
+    // On static deployments (e.g. GitHub Pages without Express backend), skip proxy immediately and play direct stream
+    if (!isLocalBlob && this.backendAvailable === false && this.fallbackAudio && effectiveRaw) {
+      try {
+        this.isStreamSupposedToPlay = true;
+        this.fallbackAudio.src = effectiveRaw;
+        this.fallbackAudio.volume = this.currentVolume;
+        this.fallbackAudio.muted = false;
+        this.fallbackAudio.load();
+        await this.fallbackAudio.play();
+        this.activeMode = 'direct';
+        return { ok: true, mode: 'direct' };
+      } catch (directErr: any) {
+        this.isStreamSupposedToPlay = false;
+        return {
+          ok: false,
+          mode: 'direct',
+          error: directErr?.message || 'Falha ao iniciar o stream direto.',
+        };
+      }
     }
 
     this.lastStreamUrl = resolved;
@@ -299,28 +363,25 @@ class AudioEngine {
     }
     this.audio.muted = false;
 
+    const playWithTimeout = (el: HTMLAudioElement, ms: number) =>
+      Promise.race([
+        el.play().then(() => true as const),
+        new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error('Audio start timeout')), ms)
+        ),
+      ]);
+
     try {
-      await this.audio.play();
+      await playWithTimeout(this.audio, 3200);
       this.activeMode = 'webaudio';
       return { ok: true, mode: 'webaudio' };
     } catch (primaryErr: any) {
-      // Retry fresh cache-busted proxy URL once if stream had a transient error
-      if (!resolved.startsWith('blob:') && !resolved.startsWith('data:')) {
-        try {
-          const sep = resolved.includes('?') ? '&' : '?';
-          const freshProxy = `${resolved.replace(/[&?]_t=\d+/g, '')}${sep}_t=${Date.now()}`;
-          this.audio.src = freshProxy;
-          this.audio.load();
-          await this.audio.play();
-          this.lastStreamUrl = freshProxy;
-          this.activeMode = 'webaudio';
-          return { ok: true, mode: 'webaudio' };
-        } catch {
-          // Proceed to direct fallback below
-        }
-      }
+      // Cancel pending primary buffer if falling back
+      try {
+        this.audio.pause();
+      } catch {}
 
-      // Direct non-CORS <audio> fallback guarantees playback even if WebAudio proxy rejects
+      // Direct non-CORS <audio> fallback guarantees fast playback even if WebAudio proxy stalls
       if (this.fallbackAudio && effectiveRaw) {
         try {
           this.fallbackAudio.src = effectiveRaw;
@@ -425,7 +486,7 @@ class AudioEngine {
     return this.currentSinkId;
   }
 
-  // Initializes Web Audio pipeline safely on user gesture without pre-buffering stale Icecast chunks
+  // Probes backend capability and warms the server ring-buffer so clicking Ignition starts audio in <300ms
   public warmUp(streamUrl?: string) {
     try {
       if (streamUrl) {
@@ -435,6 +496,12 @@ class AudioEngine {
       if (!this.isInitialized) {
         this.init();
       }
+      this.probeBackend().then((hasBackend) => {
+        if (hasBackend && streamUrl && !streamUrl.startsWith('blob:') && this.prewarmedUrl !== streamUrl) {
+          this.prewarmedUrl = streamUrl;
+          fetch(`/api/stream/prewarm?url=${encodeURIComponent(streamUrl)}`).catch(() => {});
+        }
+      });
     } catch (e) {
       console.warn('Warmup notice:', e);
     }

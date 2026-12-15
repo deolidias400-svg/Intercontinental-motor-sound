@@ -359,11 +359,24 @@ async function startServer() {
       return { artist: '', title: '', album: cleanedAlbum };
     }
 
-    if (cleaned.includes(' - ')) {
-      const parts = cleaned.split(' - ').map((p) => p.trim()).filter(Boolean);
-      const artist = explicitArtist || parts[0] || '';
-      const title = parts.slice(1).join(' - ').trim() || cleaned;
-      return { artist, title, album: cleanedAlbum };
+    const parts = cleaned
+      .split(/\s+[-–—]\s+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (parts.length >= 2) {
+      if (/^(19\d{2}|20\d{2})$/.test(parts[0]) && parts.length >= 3) {
+        return {
+          artist: explicitArtist || parts[1],
+          title: `${parts.slice(2).join(' - ')} (${parts[0]})`,
+          album: cleanedAlbum,
+        };
+      }
+      return {
+        artist: explicitArtist || parts[0],
+        title: parts.slice(1).join(' - '),
+        album: cleanedAlbum,
+      };
     }
 
     return {
@@ -561,88 +574,232 @@ async function startServer() {
     }
   });
 
-  // 0.4 Same-Origin Live Radio Audio Relay (solves Zeno/SurferNetwork CORS blocks & preserves clean MP3 frames for Web Audio FFT/EQ)
-  app.get('/api/stream/audio', async (req, res) => {
-    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  // 0.4 Shared Ring-Buffer Live Radio Audio Relay (instant <300ms playback start + zero CORS blocks + pure MP3 frames)
+  interface LiveStationRelay {
+    url: string;
+    contentType: string;
+    ringChunks: Buffer[];
+    ringBytes: number;
+    clients: Set<express.Response>;
+    controller: AbortController | null;
+    idleTimer: NodeJS.Timeout | null;
+    startingPromise: Promise<boolean> | null;
+  }
+
+  const MAX_RELAY_RING_BYTES = 112 * 1024;
+  const stationRelayMap = new Map<string, LiveStationRelay>();
+
+  function validateAllowedStreamUrl(rawUrl: string): URL | null {
     const fallbackZenoUrl = 'https://stream.zeno.fm/wzcgaal0dnltv';
     const targetInput = rawUrl || fallbackZenoUrl;
-
-    let parsedUrl: URL;
     try {
-      parsedUrl = new URL(targetInput);
+      const parsed = new URL(targetInput);
+      const host = parsed.hostname.toLowerCase();
+      const allowed =
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        (host === 'stream.zeno.fm' ||
+          host.endsWith('.zeno.fm') ||
+          host.endsWith('.surfernetwork.com'));
+      return allowed ? parsed : null;
     } catch {
-      return res.status(400).json({ error: 'URL de áudio inválida.' });
+      return null;
+    }
+  }
+
+  function findMp3FrameOffset(buf: Buffer): number {
+    const limit = Math.min(buf.length - 4, 2400);
+    for (let i = 0; i < limit; i++) {
+      if (
+        buf[i] === 0xff &&
+        (buf[i + 1] & 0xe0) === 0xe0 &&
+        (buf[i + 1] & 0x06) !== 0x00 &&
+        (buf[i + 2] & 0xf0) !== 0xf0 &&
+        (buf[i + 2] & 0x0c) !== 0x0c
+      ) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  function scheduleRelayIdleShutdown(relay: LiveStationRelay) {
+    if (relay.idleTimer) clearTimeout(relay.idleTimer);
+    relay.idleTimer = setTimeout(() => {
+      if (relay.clients.size === 0) {
+        relay.controller?.abort();
+        relay.controller = null;
+        relay.ringChunks = [];
+        relay.ringBytes = 0;
+        relay.startingPromise = null;
+      }
+    }, 30_000);
+  }
+
+  async function ensureRelayActive(targetUrl: string): Promise<LiveStationRelay | null> {
+    let relay = stationRelayMap.get(targetUrl);
+    if (!relay) {
+      relay = {
+        url: targetUrl,
+        contentType: 'audio/mpeg',
+        ringChunks: [],
+        ringBytes: 0,
+        clients: new Set(),
+        controller: null,
+        idleTimer: null,
+        startingPromise: null,
+      };
+      stationRelayMap.set(targetUrl, relay);
     }
 
-    const host = parsedUrl.hostname.toLowerCase();
-    const isAllowedHost =
-      (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') &&
-      (host === 'stream.zeno.fm' ||
-        host.endsWith('.zeno.fm') ||
-        host.endsWith('.surfernetwork.com'));
-
-    if (!isAllowedHost) {
-      return res.status(403).json({ error: 'Host de streaming não autorizado.' });
+    if (relay.idleTimer) {
+      clearTimeout(relay.idleTimer);
+      relay.idleTimer = null;
     }
 
-    const controller = new AbortController();
-    let closed = false;
+    if (relay.controller && !relay.controller.signal.aborted) {
+      return relay;
+    }
 
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      controller.abort();
+    if (relay.startingPromise) {
+      const ok = await relay.startingPromise;
+      return ok ? relay : null;
+    }
+
+    const activeRelay = relay;
+    activeRelay.startingPromise = (async () => {
+      const ctrl = new AbortController();
+      activeRelay.controller = ctrl;
+      try {
+        const upstream = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent': 'IntercontinentalMotorSoundV8/1.0',
+            Accept: 'audio/mpeg, audio/*, */*',
+          },
+        });
+
+        if (!upstream.ok || !upstream.body) {
+          ctrl.abort();
+          activeRelay.controller = null;
+          return false;
+        }
+
+        activeRelay.contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+        const reader = upstream.body.getReader();
+
+        // Pump stream asynchronously into ring buffer + active listeners
+        (async () => {
+          try {
+            while (!ctrl.signal.aborted) {
+              const { value, done } = await reader.read();
+              if (done || !value) break;
+              const chunk = Buffer.from(value);
+
+              activeRelay.ringChunks.push(chunk);
+              activeRelay.ringBytes += chunk.length;
+              while (activeRelay.ringBytes > MAX_RELAY_RING_BYTES && activeRelay.ringChunks.length > 1) {
+                const removed = activeRelay.ringChunks.shift();
+                if (removed) activeRelay.ringBytes -= removed.length;
+              }
+
+              for (const clientRes of Array.from(activeRelay.clients)) {
+                if (clientRes.writableEnded || clientRes.destroyed) {
+                  activeRelay.clients.delete(clientRes);
+                  continue;
+                }
+                try {
+                  clientRes.write(chunk);
+                } catch {
+                  activeRelay.clients.delete(clientRes);
+                }
+              }
+            }
+          } catch {
+            // Upstream ended or aborted
+          } finally {
+            reader.cancel().catch(() => {});
+            activeRelay.controller = null;
+            activeRelay.startingPromise = null;
+            for (const clientRes of Array.from(activeRelay.clients)) {
+              if (!clientRes.writableEnded) {
+                try {
+                  clientRes.end();
+                } catch {}
+              }
+            }
+            activeRelay.clients.clear();
+          }
+        })();
+
+        return true;
+      } catch {
+        ctrl.abort();
+        activeRelay.controller = null;
+        return false;
+      } finally {
+        activeRelay.startingPromise = null;
+      }
+    })();
+
+    const ok = await activeRelay.startingPromise;
+    return ok ? activeRelay : null;
+  }
+
+  app.get('/api/stream/prewarm', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const parsedUrl = validateAllowedStreamUrl(rawUrl);
+    if (!parsedUrl) {
+      return res.status(400).json({ ok: false });
+    }
+    const relay = await ensureRelayActive(parsedUrl.toString());
+    if (relay && relay.clients.size === 0) {
+      scheduleRelayIdleShutdown(relay);
+    }
+    res.json({ ok: Boolean(relay), bufferedBytes: relay?.ringBytes || 0 });
+  });
+
+  app.get('/api/stream/audio', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const parsedUrl = validateAllowedStreamUrl(rawUrl);
+    if (!parsedUrl) {
+      return res.status(403).json({ error: 'Host de streaming não autorizado ou URL inválida.' });
+    }
+
+    const relay = await ensureRelayActive(parsedUrl.toString());
+    if (!relay) {
+      return res.status(502).json({ error: 'Falha ao conectar ao stream da rádio.' });
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', relay.contentType || 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    // Immediately burst up to 96KB of clean frame-aligned MP3 audio so browser starts playing in <300ms
+    if (relay.ringChunks.length > 0) {
+      const combined = Buffer.concat(relay.ringChunks);
+      const offset = findMp3FrameOffset(combined);
+      const initialBurst = offset > 0 ? combined.subarray(offset) : combined;
+      if (initialBurst.length > 0) {
+        res.write(initialBurst);
+      }
+    }
+
+    relay.clients.add(res);
+
+    const onDisconnect = () => {
+      relay.clients.delete(res);
+      if (relay.clients.size === 0) {
+        scheduleRelayIdleShutdown(relay);
+      }
     };
 
-    req.on('close', cleanup);
-    res.on('close', cleanup);
-
-    try {
-      const upstream = await fetch(parsedUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'IntercontinentalMotorSoundV8/1.0',
-          Accept: 'audio/mpeg, audio/*, */*',
-          // Do NOT request Icy-MetaData so audio bytes remain pure MP3 frames without 16KB metadata clicks
-        },
-      });
-
-      if (!upstream.ok || !upstream.body) {
-        cleanup();
-        return res.status(upstream.status || 502).end();
-      }
-
-      const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
-      res.status(200);
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-
-      const nodeStream = Readable.fromWeb(upstream.body as any);
-      nodeStream.on('error', () => {
-        cleanup();
-        if (!res.headersSent) {
-          res.status(502).end();
-        } else {
-          res.end();
-        }
-      });
-      res.on('close', () => {
-        nodeStream.destroy();
-        cleanup();
-      });
-
-      nodeStream.pipe(res);
-    } catch (err: any) {
-      cleanup();
-      if (!res.headersSent) {
-        res.status(502).json({ error: 'Falha ao conectar ao stream da rádio.' });
-      }
-    }
+    req.on('close', onDisconnect);
+    res.on('close', onDisconnect);
   });
 
   // 0.5 Listener Info & Discography Lookup via Google Search Grounding (gemini-4-hydrogen)

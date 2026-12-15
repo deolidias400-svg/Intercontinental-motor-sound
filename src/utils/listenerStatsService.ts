@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   increment,
   limit,
@@ -64,20 +65,17 @@ export async function incrementGlobalListenerCountOnce(): Promise<void> {
 
   incrementInFlight = (async () => {
     try {
-      try {
+      const snap = await getDoc(statsRef);
+      if (!snap.exists()) {
+        await setDoc(statsRef, {
+          totalListeners: 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
         await updateDoc(statsRef, {
           totalListeners: increment(1),
           updatedAt: serverTimestamp(),
         });
-      } catch (err: any) {
-        if (err?.code === 'not-found') {
-          await setDoc(statsRef, {
-            totalListeners: 1,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          throw err;
-        }
       }
 
       hasCountedInMemory = true;
@@ -97,6 +95,7 @@ export async function incrementGlobalListenerCountOnce(): Promise<void> {
 }
 
 let sessionWriteChain: Promise<void> = Promise.resolve();
+const knownExistingSessions = new Set<string>();
 
 export async function upsertListenerSession(params: {
   sessionId: string;
@@ -111,15 +110,9 @@ export async function upsertListenerSession(params: {
 
   const runTask = async () => {
     try {
-      try {
-        await updateDoc(sessionRef, {
-          stationId: safeStationId,
-          isActive: Boolean(params.isActive),
-          isPlaying: Boolean(params.isPlaying),
-          lastSeenAt: serverTimestamp(),
-        });
-      } catch (err: any) {
-        if (err?.code === 'not-found') {
+      if (!knownExistingSessions.has(safeSessionId)) {
+        const snap = await getDoc(sessionRef);
+        if (!snap.exists()) {
           await setDoc(sessionRef, {
             sessionId: safeSessionId,
             stationId: safeStationId,
@@ -128,9 +121,36 @@ export async function upsertListenerSession(params: {
             createdAt: serverTimestamp(),
             lastSeenAt: serverTimestamp(),
           });
-        } else {
-          throw err;
+          knownExistingSessions.add(safeSessionId);
+          return;
         }
+        knownExistingSessions.add(safeSessionId);
+      }
+
+      try {
+        await updateDoc(sessionRef, {
+          stationId: safeStationId,
+          isActive: Boolean(params.isActive),
+          isPlaying: Boolean(params.isPlaying),
+          lastSeenAt: serverTimestamp(),
+        });
+      } catch (err: any) {
+        if (err?.code === 'not-found' || err?.code === 'permission-denied') {
+          const snap = await getDoc(sessionRef);
+          if (!snap.exists()) {
+            await setDoc(sessionRef, {
+              sessionId: safeSessionId,
+              stationId: safeStationId,
+              isActive: Boolean(params.isActive),
+              isPlaying: Boolean(params.isPlaying),
+              createdAt: serverTimestamp(),
+              lastSeenAt: serverTimestamp(),
+            });
+            knownExistingSessions.add(safeSessionId);
+            return;
+          }
+        }
+        throw err;
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, docPath);
